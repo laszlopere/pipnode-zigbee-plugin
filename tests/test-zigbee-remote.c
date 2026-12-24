@@ -183,6 +183,56 @@ test_metadata (void)
     g_object_unref (node);
 }
 
+/* @msg with the address block a #PnZigbeeSource injects. */
+static PnMessage *
+with_address (PnMessage *msg, const char *address)
+{
+    JsonObject *payload = json_node_get_object (
+            pn_message_get_member (msg, "payload"));
+    JsonObject *device  = json_object_new ();
+
+    json_object_set_string_member (device, "ieeeAddr", address);
+    json_object_set_object_member (payload, "device", device);
+    return msg;
+}
+
+#define ADDRESS "0xa4c13860befb28ec"
+
+static void
+test_device_address (void)
+{
+    PnNode     *node = PN_NODE (pn_zigbee_remote_new ());
+    TCapture    cap;
+    PnMessage  *msgs[6];
+    int         want[6] = { 1, 0, 1, 0, 0, 1 };
+    int         i, sent = 0;
+
+    g_object_set (node, "device", " 0xA4C13860BEFB28EC ", NULL);
+    t_capture_attach (node, &cap);
+
+    msgs[0] = with_address (press ("zigbee2mqtt/btn", "on", NULL), ADDRESS);
+    msgs[1] = with_address (press ("zigbee2mqtt/btn2", "on", NULL), "0x01");
+    msgs[2] = press ("zigbee2mqtt/" ADDRESS, "on", NULL);  /* not renamed */
+    msgs[3] = press ("zigbee2mqtt/btn", "on", NULL);       /* cannot tell */
+
+    /* A friendly name goes before the address. */
+    msgs[4] = with_address (press ("zigbee2mqtt/btn", "on", NULL), ADDRESS);
+    msgs[5] = with_address (press ("zigbee2mqtt/other", "on", NULL), "0x01");
+
+    for (i = 0; i < 6; i++)
+    {
+        if (i == 4)
+            g_object_set (node, "friendly-name", "other", NULL);
+        pn_node_receive_message (node, msgs[i]);
+        sent += want[i];
+        CHECK_INT_EQ (cap.count, sent);
+        g_object_unref (msgs[i]);
+    }
+
+    t_capture_clear (&cap);
+    g_object_unref (node);
+}
+
 int
 main (int argc, char **argv)
 {
@@ -193,5 +243,6 @@ main (int argc, char **argv)
     t_add ("friendly_name_via_device",     test_friendly_name_via_device_block);
     t_add ("action_filter",                test_action_filter);
     t_add ("metadata",                     test_metadata);
+    t_add ("device_address", test_device_address);
     return t_run ();
 }

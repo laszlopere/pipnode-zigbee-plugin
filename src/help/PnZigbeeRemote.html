@@ -94,7 +94,15 @@ and/or one specific button &mdash; they are ANDed.
           failing that, the friendly-name tail of the envelope topic
           (<code>zigbee2mqtt/&lt;tail&gt;</code> &mdash; the bare device
           id for an unrenamed device), so you can enter either form.
-          <strong>Empty matches every remote.</strong></td></tr>
+          <strong>Empty matches every remote</strong>, unless
+          <code>device</code> is set.</td></tr>
+  <tr><td><code>device</code></td>
+      <td>The device's IEEE address (e.g.
+          <code>0xa4c13860befb28ec</code>), as worksheets from peth-nodes
+          give it.  Used only while <code>friendly-name</code> is empty.
+          A renamed device is recognised by the
+          <code>data.payload.device.ieeeAddr</code> an upstream
+          <em>Zigbee Source</em> injects by default.</td></tr>
   <tr><td><code>action</code></td>
       <td>When set, only presses whose <code>data.payload.action</code>
           equals this exact value pass (e.g. <code>emergency</code>,

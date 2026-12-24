@@ -275,6 +275,42 @@ test_metadata (void)
     g_object_unref (node);
 }
 
+/* @msg with the address block a #PnZigbeeSource injects. */
+static PnMessage *
+with_address (PnMessage *msg, const char *address)
+{
+    JsonObject *payload = json_node_get_object (
+            pn_message_get_member (msg, "payload"));
+    JsonObject *device  = json_object_new ();
+
+    json_object_set_string_member (device, "ieeeAddr", address);
+    json_object_set_object_member (payload, "device", device);
+    return msg;
+}
+
+#define ADDRESS "0xa4c13860befb28ec"
+
+static void
+test_device_address (void)
+{
+    PnNode  *node = PN_NODE (pn_zigbee_water_leak_new ());
+    TCapture cap;
+
+    g_object_set (node, "device", ADDRESS, NULL);
+    t_capture_attach (node, &cap);
+
+    feed (node, with_address (leak ("zigbee2mqtt/a", 0, NULL), "0x01"));
+    feed (node, with_address (leak ("zigbee2mqtt/a", 1, NULL), "0x01"));
+    CHECK_INT_EQ (cap.count, 0);
+
+    feed (node, with_address (leak ("zigbee2mqtt/b", 0, NULL), ADDRESS));
+    feed (node, with_address (leak ("zigbee2mqtt/b", 1, NULL), ADDRESS));
+    CHECK_INT_EQ (cap.count, 1);
+
+    t_capture_clear (&cap);
+    g_object_unref (node);
+}
+
 int
 main (int argc, char **argv)
 {
@@ -289,5 +325,6 @@ main (int argc, char **argv)
     t_add ("per_device_tracking",       test_per_device_tracking);
     t_add ("device_block_name",         test_device_block_name);
     t_add ("metadata",                  test_metadata);
+    t_add ("device_address", test_device_address);
     return t_run ();
 }

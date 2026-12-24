@@ -117,7 +117,14 @@ order:
           (<code>zigbee2mqtt/&lt;tail&gt;</code> &mdash; the bare device
           id for an unrenamed device), so you can enter either form.
           <strong>Empty (the default) tracks every water-leak
-          sensor.</strong></td></tr>
+          sensor</strong>, unless <code>device</code> is set.</td></tr>
+  <tr><td><code>device</code></td>
+      <td>The device's IEEE address (e.g.
+          <code>0xa4c13860befb28ec</code>), as worksheets from peth-nodes
+          give it.  Used only while <code>friendly-name</code> is empty.
+          A renamed device is recognised by the
+          <code>data.payload.device.ieeeAddr</code> an upstream
+          <em>Zigbee Source</em> injects by default.</td></tr>
   <tr><td><code>mode</code></td>
       <td>Which transitions to forward:
           <ul>

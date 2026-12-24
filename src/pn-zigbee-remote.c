@@ -24,6 +24,8 @@
 
 #include "pn-zigbee-remote.h"
 
+#include "pn-zigbee-device.h"
+
 #include <pn-message.h>
 
 #include <json-glib/json-glib.h>
@@ -50,6 +52,10 @@ struct _PnZigbeeRemote
      * and/or one specific button. */
     gchar *friendly_name;
     gchar *action;
+
+    /* IEEE address of the device, from a peth-nodes worksheet; used only
+     * while friendly_name is empty. */
+    gchar *device;
 };
 
 G_DEFINE_TYPE (PnZigbeeRemote, pn_zigbee_remote, PN_TYPE_NODE)
@@ -57,6 +63,7 @@ G_DEFINE_TYPE (PnZigbeeRemote, pn_zigbee_remote, PN_TYPE_NODE)
 enum {
     PROP_0,
     PROP_FRIENDLY_NAME,
+    PROP_DEVICE,
     PROP_ACTION,
     N_PROPS,
 };
@@ -154,7 +161,8 @@ resolve_remote_name (
 }
 
 /** Does @message's remote match the configured friendly-name filter?
- *  An empty filter is a wildcard.  Otherwise it matches when the
+ *  Without one the `device` address decides, and without both every
+ *  device matches.  Otherwise it matches when the
  *  configured name equals either the injected
  *  `data.payload.device.friendlyName` or the friendly-name tail of the
  *  envelope topic, so the filter works whether or not an upstream
@@ -169,7 +177,8 @@ friendly_name_matches (
     const gchar *topic;
 
     if (self->friendly_name == NULL || *self->friendly_name == '\0')
-        return TRUE;
+        return self->device == NULL ||
+               zb_device_matches (message, self->device);
 
     if (payload != NULL && json_object_has_member (payload, "device"))
     {
@@ -299,6 +308,9 @@ pn_zigbee_remote_get_property (
     case PROP_FRIENDLY_NAME:
         g_value_set_string (value, self->friendly_name);
         break;
+    case PROP_DEVICE:
+        g_value_set_string (value, self->device);
+        break;
     case PROP_ACTION:
         g_value_set_string (value, self->action);
         break;
@@ -322,6 +334,11 @@ pn_zigbee_remote_set_property (
         set_string_filter (self, &self->friendly_name,
                            g_value_get_string (value), PROP_FRIENDLY_NAME);
         break;
+    case PROP_DEVICE:
+        g_free (self->device);
+        self->device = zb_device_normalize (g_value_get_string (value));
+        g_object_notify_by_pspec (object, props[PROP_DEVICE]);
+        break;
     case PROP_ACTION:
         set_string_filter (self, &self->action,
                            g_value_get_string (value), PROP_ACTION);
@@ -342,6 +359,7 @@ pn_zigbee_remote_finalize (GObject *object)
 
     g_clear_pointer (&self->friendly_name, g_free);
     g_clear_pointer (&self->action,        g_free);
+    g_clear_pointer (&self->device,        g_free);
 
     G_OBJECT_CLASS (pn_zigbee_remote_parent_class)->finalize (object);
 }
@@ -374,7 +392,18 @@ pn_zigbee_remote_class_init (PnZigbeeRemoteClass *klass)
             "upstream Zigbee Source injects device info) or, failing "
             "that, the friendly-name tail of the envelope topic "
             "(zigbee2mqtt/<tail>, the bare device id for an unrenamed "
-            "device).  Empty (default) matches every remote.",
+            "device).  Empty (default) matches every remote, or the one "
+            "given as Device.",
+            NULL,
+            G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS);
+
+    props[PROP_DEVICE] = g_param_spec_string (
+            "device", "Device",
+            "IEEE address of the device (e.g. 0xa4c13860befb28ec), as "
+            "worksheets from peth-nodes give it.  Used only while the "
+            "friendly name is empty.  A renamed device is recognised by "
+            "the address an upstream Zigbee Source injects as "
+            "data.payload.device.ieeeAddr.",
             NULL,
             G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS);
 

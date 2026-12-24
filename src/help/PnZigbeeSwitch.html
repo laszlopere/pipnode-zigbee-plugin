@@ -82,10 +82,20 @@ load.
           stamped into
           <code>zigbee2mqtt/&lt;friendly-name&gt;/set</code>.
           <strong>Mandatory by design</strong> &mdash; an empty value
-          puts the node in the red &ldquo;configuration required&rdquo;
+          with no <code>device</code> either puts the node in the red &ldquo;configuration required&rdquo;
           state, rejects every inbound message, and refuses to emit
           on user-click, since silently defaulting would risk reading
           or flipping the wrong physical device.</td></tr>
+  <tr><td><code>device</code></td>
+      <td>The device's IEEE address (e.g.
+          <code>0xa4c13860befb28ec</code>), as worksheets from peth-nodes
+          give it.  Used only while <code>friendly-name</code> is empty.
+          A renamed device is recognised by the
+          <code>data.payload.device.ieeeAddr</code> an upstream
+          <em>Zigbee Source</em> injects by default.
+          Commands then go to
+          <code>zigbee2mqtt/&lt;address&gt;/set</code>, which Zigbee2MQTT
+          accepts too.</td></tr>
   <tr><td><code>on</code></td>
       <td>Inherited from <em>Switch</em>.  Current latch position
           (persisted in the worksheet so the slider parks back the

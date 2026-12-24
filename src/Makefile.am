@@ -12,6 +12,7 @@ plugin_LTLIBRARIES = pipnode_zigbee.la pipnode_zigbee-gui.la
 
 pipnode_zigbee_la_SOURCES = \
 	pn-zigbee-plugin.c \
+	pn-zigbee-device.h \
 	pn-zigbee-source.c \
 	pn-zigbee-source.h \
 	pn-zigbee-sink.c \

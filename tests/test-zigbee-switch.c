@@ -228,6 +228,61 @@ test_visual_state (void)
     g_object_unref (node);
 }
 
+/* @msg with the address block a #PnZigbeeSource injects. */
+static PnMessage *
+with_address (PnMessage *msg, const char *address)
+{
+    JsonObject *payload = json_node_get_object (
+            pn_message_get_member (msg, "payload"));
+    JsonObject *device  = json_object_new ();
+
+    json_object_set_string_member (device, "ieeeAddr", address);
+    json_object_set_object_member (payload, "device", device);
+    return msg;
+}
+
+#define ADDRESS "0xa4c13860befb28ec"
+
+static void
+test_device_address (void)
+{
+    PnNode    *node = PN_NODE (pn_zigbee_switch_new ());
+    PnSwitch  *sw   = PN_SWITCH (node);
+    TCapture   cap;
+    PnMessage *msg;
+
+    CHECK (pn_node_get_has_error (node));
+    g_object_set (node, "device", ADDRESS, NULL);
+    CHECK_FALSE (pn_node_get_has_error (node));
+    t_capture_attach (node, &cap);
+
+    msg = with_address (state_publish ("zigbee2mqtt/a", "ON"), "0x01");
+    pn_node_receive_message (node, msg);
+    CHECK_FALSE (pn_switch_get_on (sw));
+    g_object_unref (msg);
+
+    /* Our own command coming back is not the device's state. */
+    msg = state_publish ("zigbee2mqtt/" ADDRESS "/set", "ON");
+    pn_node_receive_message (node, msg);
+    CHECK_FALSE (pn_switch_get_on (sw));
+    g_object_unref (msg);
+
+    msg = with_address (state_publish ("zigbee2mqtt/lamp", "ON"), ADDRESS);
+    pn_node_receive_message (node, msg);
+    CHECK (pn_switch_get_on (sw));
+    CHECK_INT_EQ (cap.count, 0);
+    g_object_unref (msg);
+
+    pn_switch_toggle (sw);
+    CHECK_INT_EQ (cap.count, 1);
+    CHECK_STR_EQ (pn_message_get_topic (cap.last),
+                  "zigbee2mqtt/" ADDRESS "/set");
+    CHECK_STR_EQ (payload_state (cap.last), "OFF");
+
+    t_capture_clear (&cap);
+    g_object_unref (node);
+}
+
 int
 main (int argc, char **argv)
 {
@@ -239,5 +294,6 @@ main (int argc, char **argv)
     t_add ("unconfigured_outbound_logs",    test_unconfigured_outbound_logs);
     t_add ("outbound_toggle_builds_cmd",    test_outbound_toggle_builds_command);
     t_add ("visual_state",                  test_visual_state);
+    t_add ("device_address", test_device_address);
     return t_run ();
 }
