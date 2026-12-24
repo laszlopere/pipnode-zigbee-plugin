@@ -10,13 +10,17 @@
  * Unit tests for PnZigbeeSwitch: a bidirectional switch.  Inbound it
  * silently syncs its latch from a Z2M state publish (no emit); outbound
  * a toggle builds a Z2M `set` command.  No I/O to stub -- the actual
- * MQTT publish happens in a downstream sink, not here.
+ * MQTT publish happens in a downstream sink, not here.  The wait for the
+ * device's confirmation is ended by hand, not by its timer.
  */
 
 #include "pn-test.h"
 #include "pn-zigbee-switch.h"
 
+#include <pn-flow.h>
 #include <pn-switch.h>
+#include <pn-wire.h>
+#include <pn-wire-store.h>
 #include <json-glib/json-glib.h>
 
 #define TOGGLE_ICON "\xef\x88\x85"   /* U+F205, the node's healthy glyph */
@@ -283,6 +287,149 @@ test_device_address (void)
     g_object_unref (node);
 }
 
+/* A switch for "lamp" in @flow, with another node wired to its input when
+ * @wired. */
+static PnNode *
+switch_in_flow (PnFlow *flow, gboolean wired)
+{
+    PnNode *node   = PN_NODE (pn_zigbee_switch_new ());
+    PnNode *source = PN_NODE (pn_switch_new ());
+
+    g_object_set (node, "friendly-name", "lamp", NULL);
+    pn_node_store_add (pn_flow_get_nodes (flow), source);
+    pn_node_store_add (pn_flow_get_nodes (flow), node);
+    if (wired)
+    {
+        PnWire *wire = pn_wire_new (source, node);
+
+        pn_wire_store_add (pn_flow_get_wires (flow), wire);
+        g_object_unref (wire);
+    }
+    g_object_unref (source);
+    return node;
+}
+
+static void
+report (PnNode *node, const char *state, gboolean retained)
+{
+    PnMessage *msg = state_publish ("zigbee2mqtt/lamp", state);
+
+    pn_message_set_boolean (msg, "retained", retained);
+    pn_node_receive_message (node, msg);
+    g_object_unref (msg);
+}
+
+static void
+time_out (PnNode *node)
+{
+    pn_zigbee_switch_confirm_timeout (PN_ZIGBEE_SWITCH (node));
+}
+
+static void
+test_confirmed_command (void)
+{
+    PnFlow *flow = pn_flow_new ();
+    PnNode *node = switch_in_flow (flow, TRUE);
+
+    /* Nothing was commanded, so nothing is awaited. */
+    time_out (node);
+    CHECK_FALSE (pn_node_get_has_error (node));
+
+    pn_switch_toggle (PN_SWITCH (node));
+    CHECK_FALSE (pn_node_get_has_error (node));
+    report (node, "ON", FALSE);
+    time_out (node);
+    CHECK_FALSE (pn_node_get_has_error (node));
+    CHECK_INT_EQ (t_log_count (node, PN_LOG_LEVEL_WARNING), 0);
+
+    g_object_unref (node);
+    g_object_unref (flow);
+}
+
+static void
+test_unconfirmed_command (void)
+{
+    PnFlow   *flow = pn_flow_new ();
+    PnNode   *node = switch_in_flow (flow, TRUE);
+    PnSwitch *sw   = PN_SWITCH (node);
+
+    pn_switch_toggle (sw);
+    time_out (node);
+    CHECK (pn_node_get_has_error (node));
+    CHECK (pn_switch_get_on (sw));
+    CHECK_INT_EQ (t_log_count (node, PN_LOG_LEVEL_WARNING), 1);
+    CHECK (t_log_contains (node, PN_LOG_LEVEL_WARNING,
+                           "lamp did not confirm the command state ON"));
+
+    /* A stored report says nothing of now, nor does one without a state. */
+    report (node, "ON", TRUE);
+    report (node, NULL, FALSE);
+    CHECK (pn_node_get_has_error (node));
+
+    /* The late answer clears it. */
+    report (node, "ON", FALSE);
+    CHECK_FALSE (pn_node_get_has_error (node));
+
+    /* So do a new command, which is awaited in turn, ... */
+    pn_switch_toggle (sw);
+    time_out (node);
+    CHECK (pn_node_get_has_error (node));
+    pn_switch_toggle (sw);
+    CHECK_FALSE (pn_node_get_has_error (node));
+    time_out (node);
+    CHECK (pn_node_get_has_error (node));
+
+    /* ... and another device. */
+    g_object_set (node, "friendly-name", "other", NULL);
+    CHECK_FALSE (pn_node_get_has_error (node));
+
+    g_object_unref (node);
+    g_object_unref (flow);
+}
+
+static void
+test_old_state_is_no_confirmation (void)
+{
+    PnFlow *flow = pn_flow_new ();
+    PnNode *node = switch_in_flow (flow, TRUE);
+
+    /* The device's routine report, or the broker's stored one, crosses
+     * the command. */
+    pn_switch_toggle (PN_SWITCH (node));
+    report (node, "OFF", FALSE);
+    report (node, "ON", TRUE);
+    CHECK_FALSE (pn_node_get_has_error (node));
+    time_out (node);
+    CHECK (pn_node_get_has_error (node));
+
+    g_object_unref (node);
+    g_object_unref (flow);
+}
+
+static void
+test_confirmation_not_awaited (void)
+{
+    PnFlow *flow = pn_flow_new ();
+    PnNode *node = switch_in_flow (flow, FALSE);
+
+    /* With no wire to its input, the switch cannot hear the device. */
+    pn_switch_toggle (PN_SWITCH (node));
+    time_out (node);
+    CHECK_FALSE (pn_node_get_has_error (node));
+    g_object_unref (node);
+
+    /* A disabled switch sends no command. */
+    node = switch_in_flow (flow, TRUE);
+    pn_node_set_disabled (node, TRUE);
+    pn_switch_toggle (PN_SWITCH (node));
+    pn_node_set_disabled (node, FALSE);
+    time_out (node);
+    CHECK_FALSE (pn_node_get_has_error (node));
+    g_object_unref (node);
+
+    g_object_unref (flow);
+}
+
 int
 main (int argc, char **argv)
 {
@@ -295,5 +442,9 @@ main (int argc, char **argv)
     t_add ("outbound_toggle_builds_cmd",    test_outbound_toggle_builds_command);
     t_add ("visual_state",                  test_visual_state);
     t_add ("device_address", test_device_address);
+    t_add ("confirmed_command",             test_confirmed_command);
+    t_add ("unconfirmed_command",           test_unconfirmed_command);
+    t_add ("old_state_no_confirmation",     test_old_state_is_no_confirmation);
+    t_add ("confirmation_not_awaited",      test_confirmation_not_awaited);
     return t_run ();
 }

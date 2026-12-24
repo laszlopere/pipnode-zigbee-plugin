@@ -26,7 +26,10 @@
 
 #include "pn-zigbee-device.h"
 
+#include <pn-flow.h>
 #include <pn-message.h>
+#include <pn-wire.h>
+#include <pn-wire-store.h>
 
 #include <json-glib/json-glib.h>
 
@@ -47,6 +50,9 @@
  * anything useful -- see PLUGINS §12. */
 #define PN_ZIGBEE_SWITCH_ICON         "\xef\x88\x85"
 
+/* How long the device may take to report the state it was commanded to. */
+#define PN_ZIGBEE_SWITCH_CONFIRM_SECONDS 3
+
 struct _PnZigbeeSwitch
 {
     PnSwitch parent_instance;
@@ -63,6 +69,14 @@ struct _PnZigbeeSwitch
     /* IEEE address of the device, from a peth-nodes worksheet; used only
      * while friendly_name is empty. */
     gchar *device;
+
+    /* The command the device has yet to confirm: confirm_id is the timer
+     * that ends the wait, 0 when nothing is awaited, and commanded_on the
+     * state that was asked for.  unconfirmed is set when the wait was in
+     * vain, until the device reports its state or a new command goes out. */
+    guint    confirm_id;
+    gboolean commanded_on;
+    gboolean unconfirmed;
 };
 
 G_DEFINE_TYPE (PnZigbeeSwitch, pn_zigbee_switch, PN_TYPE_SWITCH)
@@ -95,8 +109,8 @@ zigbee_switch_target (PnZigbeeSwitch *self)
 /** Override of the base #PnSwitch vfunc.  Keeps the Zigbee identity
  *  (magenta + toggle glyph, matching the shared Zigbee palette) set
  *  unconditionally and toggles the host's has-error
- *  overlay (red body + ❗) while no device is chosen, the
- *  way PLUGINS §12 prescribes -- no hand-rolled colour/icon swap.
+ *  overlay (red body + ❗) while no device is chosen or the device
+ *  did not confirm the last command, the way PLUGINS §12 prescribes -- no hand-rolled colour/icon swap.
  *  Repaint is still needed for the slider widget to redraw, so we keep
  *  the base contract. */
 static void
@@ -111,9 +125,134 @@ pn_zigbee_switch_apply_visual_state (PnSwitch *base)
 
     pn_node_set_color (node, &magenta);
     pn_node_set_icon  (node, PN_ZIGBEE_SWITCH_ICON);
-    pn_node_set_has_error (node, !configured);
+    pn_node_set_has_error (node, !configured || self->unconfirmed);
 
     pn_node_request_repaint (node);
+}
+
+/* ------------------------------------------------------------------ */
+/*  Waiting for the device to confirm a command                        */
+/* ------------------------------------------------------------------ */
+
+/** Show or clear the error of an unconfirmed command. */
+static void
+set_unconfirmed (PnZigbeeSwitch *self, gboolean unconfirmed)
+{
+    if (self->unconfirmed == unconfirmed)
+        return;
+    self->unconfirmed = unconfirmed;
+    PN_SWITCH_GET_CLASS (self)->apply_visual_state (PN_SWITCH (self));
+}
+
+static void
+stop_waiting (PnZigbeeSwitch *self)
+{
+    if (self->confirm_id != 0)
+    {
+        g_source_remove (self->confirm_id);
+        self->confirm_id = 0;
+    }
+}
+
+/** Does a wire lead to the node?  Without one it only sends commands, and
+ *  no report of the device can ever reach it. */
+static gboolean
+has_input_wire (PnZigbeeSwitch *self)
+{
+    PnFlow      *flow = pn_node_get_flow (PN_NODE (self));
+    PnWireStore *wires;
+
+    if (flow == NULL)
+        return FALSE;
+
+    wires = pn_flow_get_wires (flow);
+    for (guint i = 0; i < pn_wire_store_get_length (wires); i++)
+        if (pn_wire_get_target (pn_wire_store_get_wire (wires, i)) ==
+            PN_NODE (self))
+            return TRUE;
+    return FALSE;
+}
+
+void
+pn_zigbee_switch_confirm_timeout (PnZigbeeSwitch *self)
+{
+    g_return_if_fail (PN_IS_ZIGBEE_SWITCH (self));
+
+    if (self->confirm_id == 0)
+        return;
+    stop_waiting (self);
+
+    /* A node disabled meanwhile is deaf to the report. */
+    if (pn_node_get_disabled (PN_NODE (self)) || !has_input_wire (self))
+        return;
+
+    pn_node_log_warning (PN_NODE (self),
+                         "%s did not confirm the command state %s within "
+                         "%d seconds",
+                         zigbee_switch_target (self),
+                         self->commanded_on ? "ON" : "OFF",
+                         PN_ZIGBEE_SWITCH_CONFIRM_SECONDS);
+    set_unconfirmed (self, TRUE);
+}
+
+static gboolean
+on_confirm_timer (gpointer user_data)
+{
+    /* This removes the source, so there is nothing left to tell GLib. */
+    pn_zigbee_switch_confirm_timeout (PN_ZIGBEE_SWITCH (user_data));
+    return G_SOURCE_REMOVE;
+}
+
+/** Wait for the device to report @on, which it is about to be sent. */
+static void
+await_confirmation (PnZigbeeSwitch *self, gboolean on)
+{
+    stop_waiting (self);
+    set_unconfirmed (self, FALSE);
+
+    /* The command of a disabled node is dropped. */
+    if (pn_node_get_disabled (PN_NODE (self)))
+        return;
+
+    self->commanded_on = on;
+    self->confirm_id   = g_timeout_add (
+            PN_ZIGBEE_SWITCH_CONFIRM_SECONDS * 1000, on_confirm_timer, self);
+}
+
+/** The device reported the state @on in @message. */
+static void
+state_reported (PnZigbeeSwitch *self, PnMessage *message, gboolean on)
+{
+    JsonNode *retained = pn_message_get_member (message, "retained");
+
+    /* A stored report may be older than the command. */
+    if (retained != NULL && JSON_NODE_HOLDS_VALUE (retained) &&
+        json_node_get_value_type (retained) == G_TYPE_BOOLEAN &&
+        json_node_get_boolean (retained))
+        return;
+
+    /* A routine report sent before the device got the command carries the
+     * old state, and does not end the wait. */
+    if (self->confirm_id != 0 && on == self->commanded_on)
+        stop_waiting (self);
+
+    /* After the wait any report will do: the device answers again, and the
+     * slider shows its true state. */
+    set_unconfirmed (self, FALSE);
+}
+
+/** The node is bound to another device: forget the last command. */
+static void
+target_changed (PnZigbeeSwitch *self)
+{
+    stop_waiting (self);
+    self->unconfirmed = FALSE;
+
+    /* The visual cue (magenta vs red ❗) depends on the target, not on
+     * the latch position, so a change of it has to re-run the vfunc.
+     * Going through the base class's apply_visual_state hook keeps the
+     * dispatch consistent with everything else. */
+    PN_SWITCH_GET_CLASS (self)->apply_visual_state (PN_SWITCH (self));
 }
 
 /* ------------------------------------------------------------------ */
@@ -127,7 +266,8 @@ pn_zigbee_switch_apply_visual_state (PnSwitch *base)
  *  the wire), plus the standard `data.value` / `data.success` /
  *  `data.device` / `data.output` mirror so a downstream LED / Debug /
  *  Graph reads the same shape regardless of which transport the
- *  click was encoded for. */
+ *  click was encoded for.  The base class emits what is built here at
+ *  once, so this is also where the wait for the confirmation starts. */
 static PnMessage *
 pn_zigbee_switch_build_outbound_message (PnSwitch *base)
 {
@@ -184,6 +324,8 @@ pn_zigbee_switch_build_outbound_message (PnSwitch *base)
                               target, on ? "ON" : "OFF");
     pn_message_set_string (msg, "output", output);
     g_free (output);
+
+    await_confirmation (self, on);
 
     return msg;
 }
@@ -317,6 +459,8 @@ pn_zigbee_switch_receive (
          * silent-latch-sync semantics this branch needs. */
         g_object_set (base, "on", want_on, NULL);
     }
+
+    state_reported (self, message, want_on);
 }
 
 /* ------------------------------------------------------------------ */
@@ -336,11 +480,7 @@ zigbee_switch_set_name (
     g_free (self->friendly_name);
     self->friendly_name = replacement;
 
-    /* The visual cue (magenta vs red ❗) depends on friendly_name,
-     * not on the latch position, so a name change has to re-run the
-     * vfunc.  Going through the base class's apply_visual_state hook
-     * keeps the dispatch consistent with everything else. */
-    PN_SWITCH_GET_CLASS (self)->apply_visual_state (PN_SWITCH (self));
+    target_changed (self);
 
     g_object_notify_by_pspec (G_OBJECT (self), props[PROP_FRIENDLY_NAME]);
 }
@@ -391,7 +531,7 @@ pn_zigbee_switch_set_property (
     case PROP_DEVICE:
         g_free (self->device);
         self->device = zb_device_normalize (g_value_get_string (value));
-        PN_SWITCH_GET_CLASS (self)->apply_visual_state (PN_SWITCH (self));
+        target_changed (self);
         g_object_notify_by_pspec (object, props[PROP_DEVICE]);
         break;
     case PROP_ENFORCE_ON_STARTUP:
@@ -414,6 +554,14 @@ pn_zigbee_switch_set_property (
 /* ------------------------------------------------------------------ */
 
 static void
+pn_zigbee_switch_dispose (GObject *object)
+{
+    stop_waiting (PN_ZIGBEE_SWITCH (object));
+
+    G_OBJECT_CLASS (pn_zigbee_switch_parent_class)->dispose (object);
+}
+
+static void
 pn_zigbee_switch_finalize (GObject *object)
 {
     PnZigbeeSwitch *self = PN_ZIGBEE_SWITCH (object);
@@ -433,6 +581,7 @@ pn_zigbee_switch_class_init (PnZigbeeSwitchClass *klass)
 
     object_class->get_property = pn_zigbee_switch_get_property;
     object_class->set_property = pn_zigbee_switch_set_property;
+    object_class->dispose      = pn_zigbee_switch_dispose;
     object_class->finalize     = pn_zigbee_switch_finalize;
 
     /* Complete override of the base receive vfunc (no chaining). */

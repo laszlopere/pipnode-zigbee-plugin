@@ -59,6 +59,10 @@ G_BEGIN_DECLS
 /*      reads the same shape regardless of which encoding path drove   */
 /*      the click.                                                     */
 /*                                                                     */
+/*  A command the device does not confirm, by reporting the state it   */
+/*  was asked for, puts the node in the error state after about 3      */
+/*  seconds.  The device's next report or a new command clears it.     */
+/*                                                                     */
 /*  Consequence: a node wired downstream of the output only sees       */
 /*  *user-driven* state changes, not external ones (a bulb toggled     */
 /*  from another flow or the Z2M frontend).  To shadow external        */
@@ -72,6 +76,16 @@ G_DECLARE_FINAL_TYPE (PnZigbeeSwitch, pn_zigbee_switch,
                       PN, ZIGBEE_SWITCH, PnSwitch)
 
 PnZigbeeSwitch *pn_zigbee_switch_new (void);
+
+/**
+ * pn_zigbee_switch_confirm_timeout:
+ * @self: the node
+ *
+ * Ends the wait for the device to confirm the last command, and shows the
+ * error.  Does nothing when no confirmation is awaited.  Called by the
+ * node's own timer, and by the tests, which do not run a main loop.
+ */
+void pn_zigbee_switch_confirm_timeout (PnZigbeeSwitch *self);
 
 G_END_DECLS
 

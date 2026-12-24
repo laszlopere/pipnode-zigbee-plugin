@@ -59,6 +59,17 @@ contract are Zigbee-flavoured.
           sees a value form it recognises.</td></tr>
 </table>
 <p>
+<strong>Unconfirmed commands.</strong> The device confirms a command by
+reporting the state it was asked for.  When that report does not arrive
+within about 3 seconds, the node turns red with a &#10071; and writes a
+warning in its log: the device may be out of power or out of range, or
+the broker or Zigbee2MQTT may be down.  The slider then shows what was
+asked for, not what the device does.  The error goes away when the device
+next reports its state, or when a new command is sent.  A retained message,
+which the broker sends from its store, is no confirmation.  A switch with
+nothing wired to its input cannot hear the device, and shows no such error.
+</p>
+<p>
 <strong>Startup command is opt-in.</strong> The base <em>Switch</em>
 announces its latch state once when a worksheet loads, so downstream
 nodes learn its position without a click.  Because the Zigbee
