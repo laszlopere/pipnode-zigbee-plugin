@@ -51,7 +51,8 @@ G_BEGIN_DECLS
 /*                                                                      */
 /*    * Reshapes the survivors into the canonical pipnode message       */
 /*      contract (PnMessageClass::validate): it stamps                  */
-/*      `data.success = true`, `data.value = 1.0`, and rewrites         */
+/*      `data.success = true`, `data.value = 1.0`, `data.device` (its   */
+/*      name) and `data.action`, and rewrites                           */
 /*      `data.output` into a human-readable line naming the button and   */
 /*      the gesture ("Button <name> pressed (action: <action>)").       */
 /*      The original envelope and `data.payload` are left intact, so a  */

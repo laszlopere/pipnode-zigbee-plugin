@@ -104,6 +104,40 @@ test_renamed (void)
     g_object_unref (node);
 }
 
+static void
+test_message (void)
+{
+    PnNode     *node = PN_NODE (pn_zigbee_button_new ());
+    TCapture    cap;
+    PnMessage  *msg  = press ("zigbee2mqtt/" ADDRESS, ADDRESS);
+    JsonObject *payload = json_node_get_object (
+            pn_message_get_member (msg, "payload"));
+    JsonObject *data;
+
+    json_object_set_string_member (
+            json_object_get_object_member (payload, "device"),
+            "friendlyName", "Doorbell");
+    t_capture_attach (node, &cap);
+    pn_node_receive_message (node, msg);
+
+    CHECK_INT_EQ (cap.count, 1);
+    data = pn_message_get_data (cap.last);
+    CHECK_NEAR (json_object_get_double_member (data, "value"), 1.0);
+    CHECK_STR_EQ (json_object_get_string_member (data, "device"), "Doorbell");
+    CHECK_STR_EQ (json_object_get_string_member (data, "action"), "single");
+    CHECK_STR_EQ (json_object_get_string_member (data, "output"),
+                  "Button Doorbell pressed (action: single)");
+
+    /* What the device sent stays as it was. */
+    payload = json_object_get_object_member (data, "payload");
+    CHECK_STR_EQ (json_object_get_string_member (payload, "action"), "single");
+    CHECK (json_object_has_member (payload, "device"));
+
+    g_object_unref (msg);
+    t_capture_clear (&cap);
+    g_object_unref (node);
+}
+
 int
 main (int argc, char **argv)
 {
@@ -111,5 +145,6 @@ main (int argc, char **argv)
     t_add ("every_button",   test_every_button);
     t_add ("device_address", test_device_address);
     t_add ("renamed",        test_renamed);
+    t_add ("message",        test_message);
     return t_run ();
 }

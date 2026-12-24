@@ -61,6 +61,8 @@ test_forwards_press_wildcard (void)
     CHECK_NEAR (json_object_get_double_member (data, "value"), 1.0);
     CHECK_STR_EQ (json_object_get_string_member (data, "output"),
                   "Remote btn activated (action: on)");
+    CHECK_STR_EQ (json_object_get_string_member (data, "device"), "btn");
+    CHECK_STR_EQ (json_object_get_string_member (data, "action"), "on");
 
     g_object_unref (msg);
     t_capture_clear (&cap);
@@ -138,6 +140,8 @@ test_friendly_name_via_device_block (void)
     CHECK_STR_EQ (json_object_get_string_member (pn_message_get_data (cap.last),
                                                  "output"),
                   "Remote Bedroom activated (action: toggle)");
+    CHECK_STR_EQ (json_object_get_string_member (pn_message_get_data (cap.last),
+                                                 "device"), "Bedroom");
 
     g_object_unref (msg);
     t_capture_clear (&cap);

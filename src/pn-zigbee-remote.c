@@ -223,6 +223,8 @@ pn_zigbee_remote_receive (
      * left intact for nodes that want the detail. */
     pn_message_set_boolean (message, "success", TRUE);
     pn_message_set_double  (message, "value",   1.0);
+    pn_message_set_string  (message, "device",  name);
+    pn_message_set_string  (message, "action",  action);
 
     output = g_strdup_printf ("Remote %s activated (action: %s)",
                               name, action);

@@ -51,6 +51,9 @@ publishes into clean, canonical pipnode messages:
           <ul>
             <li><code>data.success</code> = <code>true</code></li>
             <li><code>data.value</code> = <code>1.0</code></li>
+            <li><code>data.device</code> = the name of the button</li>
+            <li><code>data.action</code> = the action, e.g.
+                <code>single</code></li>
             <li><code>data.output</code> = a human-readable line, e.g.
                 <code>Button kitchen_button pressed (action: single)</code></li>
           </ul>
@@ -63,7 +66,7 @@ publishes into clean, canonical pipnode messages:
 
 <h5>How the button is named</h5>
 <p>
-The name in <code>data.output</code> is resolved in this order:
+The name in <code>data.device</code> and <code>data.output</code> is resolved in this order:
 </p>
 <ol>
   <li><code>data.payload.device.friendlyName</code> &mdash; the
