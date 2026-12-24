@@ -27,8 +27,8 @@ discovery — on top of pipnode's generic MQTT primitives.
 
 > **Status: in progress.** The following node types are registered and
 > usable: `PnZigbeeSource`, `PnZigbeeSwitch`, `PnZigbeeRelayStatus`,
-> `PnZigbeeRelayCommand`, `PnZigbeeRemote`, and `PnZigbeeWaterLeak`. More
-> (ZigbeeEvent, ZigbeePair, ZigbeeBridgeStatus, …) will be added
+> `PnZigbeeRelayCommand`, `PnZigbeeRemote`, `PnZigbeeWaterLeak`, and
+> `PnZigbeeSensor`. More (ZigbeeEvent, ZigbeePair, ZigbeeBridgeStatus, …) will be added
 > incrementally.
 
 This is **free software**, licensed under the **GNU GPL v3 or later**

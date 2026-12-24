@@ -313,6 +313,57 @@ test_inject_capabilities (void)
     g_object_unref (src);
 }
 
+/* The units of the measured values come with either block. */
+static void
+test_inject_units (void)
+{
+    PnZigbeeSource *src  = pn_zigbee_source_new ();
+    PnMessage      *devs = publish (DEVICES_TOPIC,
+        "[{\"friendly_name\":\"plug\",\"definition\":{\"exposes\":["
+        "{\"type\":\"numeric\",\"property\":\"power\",\"unit\":\"W\"},"
+        "{\"type\":\"numeric\",\"property\":\"power_factor\"},"
+        "{\"type\":\"composite\",\"features\":["
+        "{\"type\":\"numeric\",\"property\":\"voltage\",\"unit\":\"V\"}"
+        "]}]}},"
+        "{\"friendly_name\":\"lamp\",\"definition\":{\"exposes\":["
+        "{\"type\":\"binary\",\"property\":\"state\"}]}}]");
+    int i;
+
+    run_process (src, devs);
+    g_object_unref (devs);
+
+    for (i = 0; i < 2; i++)
+    {
+        PnMessage  *st = state_publish ("zigbee2mqtt/plug");
+        JsonObject *dev;
+
+        run_process (src, st);
+        dev = injected_device (st);
+        CHECK (dev != NULL && json_object_has_member (dev, "units"));
+        if (dev != NULL && json_object_has_member (dev, "units"))
+        {
+            JsonObject *units = json_object_get_object_member (dev, "units");
+
+            CHECK_INT_EQ (json_object_get_size (units), 2);
+            CHECK_STR_EQ (json_object_get_string_member (units, "power"), "W");
+            CHECK_STR_EQ (json_object_get_string_member (units, "voltage"),
+                          "V");
+        }
+        g_object_unref (st);
+
+        st = state_publish ("zigbee2mqtt/lamp");
+        run_process (src, st);
+        dev = injected_device (st);
+        CHECK (dev != NULL && !json_object_has_member (dev, "units"));
+        g_object_unref (st);
+
+        g_object_set (src, "inject-device-info",         FALSE,
+                           "inject-device-capabilities", TRUE, NULL);
+    }
+
+    g_object_unref (src);
+}
+
 static void
 test_inject_disabled_adds_no_block (void)
 {
@@ -518,6 +569,7 @@ main (int argc, char **argv)
     t_add ("accept_topic_filters_logging", test_accept_topic_filters_logging);
     t_add ("bridge_devices_filtered_cached", test_bridge_devices_filtered_and_cached);
     t_add ("inject_capabilities",          test_inject_capabilities);
+    t_add ("inject_units",                 test_inject_units);
     t_add ("inject_disabled_no_block",     test_inject_disabled_adds_no_block);
     t_add ("category_synthesis",           test_category_synthesis);
     t_add ("malformed_devices_keeps_cache", test_malformed_devices_keeps_cache_and_warns);

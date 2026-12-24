@@ -163,6 +163,13 @@ Fields that are <em>not</em> in <code>bridge/devices</code>
 <code>manufacturerID</code> &mdash; Z2M sources these from its
 in-process <code>zigbee-herdsman</code> device object) are omitted.
 </p>
+<p>
+A device that measures something also gets <code>units</code>, which Z2M
+does not have: the unit of each value, from the device's exposes, e.g.
+<code>"units": { "power": "W", "voltage": "V" }</code>. The
+<a href="PnZigbeeSensor.html"><em>Zigbee Sensor</em></a> takes the unit
+from there. It comes with the capability block too.
+</p>
 
 <h6>Capability block &mdash;
 <code>inject-device-capabilities</code> (default off)</h6>

@@ -50,6 +50,8 @@
 /*      for a single wireless button (e.g. SONOFF SNZB-01P).           */
 /*    * PnZigbeeWaterLeak -- edge-filters a leak sensor's boolean       */
 /*      `water_leak` (begin / end / both) and reshapes survivors.      */
+/*    * PnZigbeeSensor -- one reading of a sensor (motion, door,       */
+/*      smoke, temperature, power, ...) as a number in data.value.     */
 /*                                                                     */
 /*  Further nodes (ZigbeeEvent, ZigbeePair, ZigbeeBridgeStatus, ...)   */
 /*  will be added alongside their pn-zigbee-<node>.c / .h source and   */
@@ -72,6 +74,7 @@
 #include "pn-zigbee-relay-command.h"
 #include "pn-zigbee-relay-status.h"
 #include "pn-zigbee-remote.h"
+#include "pn-zigbee-sensor.h"
 #include "pn-zigbee-sink.h"
 #include "pn-zigbee-source.h"
 #include "pn-zigbee-switch.h"
@@ -96,6 +99,7 @@ pn_plugin_init (PnNodeFactory *factory)
     pn_node_factory_register (factory, PN_TYPE_ZIGBEE_REMOTE);
     pn_node_factory_register (factory, PN_TYPE_ZIGBEE_BUTTON);
     pn_node_factory_register (factory, PN_TYPE_ZIGBEE_WATER_LEAK);
+    pn_node_factory_register (factory, PN_TYPE_ZIGBEE_SENSOR);
     pn_node_factory_register (factory, PN_TYPE_ZIGBEE_PERMIT_JOIN);
 
     return &info;

@@ -247,7 +247,7 @@ friendly_name_editor (PnNode     *self,
 void
 zb_zigbee_nodes_gui_install (void)
 {
-    /* The six logic-tier node types that declare a `friendly-name` string
+    /* The logic-tier node types that declare a `friendly-name` string
      * property.  Resolved by name (not the PN_TYPE_* macros) so this GUI
      * module needs no link dependency on the logic module -- exactly how
      * pn_inject_gui_install() attaches the host's icon picker. */
@@ -258,6 +258,7 @@ zb_zigbee_nodes_gui_install (void)
         "PnZigbeeRemote",
         "PnZigbeeButton",
         "PnZigbeeWaterLeak",
+        "PnZigbeeSensor",
     };
     guint i;
 

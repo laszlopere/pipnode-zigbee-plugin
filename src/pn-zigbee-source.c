@@ -572,6 +572,64 @@ populate_basic_fields (
         copy_string_field (info, "model", def, "model");
 }
 
+/** Collect the units of the numeric values in the @exposes tree into
+ *  @units, by property name.  Compound exposes hold theirs under
+ *  `features`.  The first unit of a property stands. */
+static void
+collect_units (
+        JsonObject *units,
+        JsonArray  *exposes)
+{
+    const guint n = json_array_get_length (exposes);
+    guint       i;
+
+    for (i = 0; i < n; i++)
+    {
+        JsonNode    *elem = json_array_get_element (exposes, i);
+        JsonNode    *features;
+        JsonObject  *expose;
+        const gchar *property;
+        const gchar *unit;
+
+        if (elem == NULL || !JSON_NODE_HOLDS_OBJECT (elem))
+            continue;
+        expose   = json_node_get_object (elem);
+        property = peek_string_member (expose, "property");
+        unit     = peek_string_member (expose, "unit");
+
+        if (property != NULL && unit != NULL && *unit != '\0' &&
+            !json_object_has_member (units, property))
+            json_object_set_string_member (units, property, unit);
+
+        features = json_object_get_member (expose, "features");
+        if (features != NULL && JSON_NODE_HOLDS_ARRAY (features))
+            collect_units (units, json_node_get_array (features));
+    }
+}
+
+/** Add the `units` of the device's values to @info, when it has any.  The
+ *  only part of the exposes that is small enough for every publish; the
+ *  Zigbee Sensor takes the unit of its reading from here. */
+static void
+populate_units (
+        JsonObject *info,
+        JsonObject *def)
+{
+    JsonNode   *exposes = def != NULL
+                        ? json_object_get_member (def, "exposes") : NULL;
+    JsonObject *units;
+
+    if (exposes == NULL || !JSON_NODE_HOLDS_ARRAY (exposes))
+        return;
+
+    units = json_object_new ();
+    collect_units (units, json_node_get_array (exposes));
+    if (json_object_get_size (units) > 0)
+        json_object_set_object_member (info, "units", units);
+    else
+        json_object_unref (units);
+}
+
 /** Append the Pipnode extension fields on top of an info object that
  *  already carries the Z2M-compatible base: human-readable
  *  description / vendor / supports_ota, the full structured exposes
@@ -615,9 +673,9 @@ populate_capability_fields (
  *  walk stays linear.  Returned struct is owned by the caller and
  *  freed via zigbee_cached_device_free().
  *
- *  The objects carry disjoint key sets by construction
- *  (populate_basic_fields and populate_capability_fields touch no
- *  shared keys), so the injection-side union is just a key-copy
+ *  The only key the objects share is `units`, with the same value in
+ *  both (populate_basic_fields and populate_capability_fields touch no
+ *  other shared keys), so the injection-side union is just a key-copy
  *  walk -- no per-key conflict resolution needed. */
 static ZigbeeCachedDevice *
 build_cached_device (JsonObject *device)
@@ -636,11 +694,13 @@ build_cached_device (JsonObject *device)
 
     info_obj = json_object_new ();
     populate_basic_fields (info_obj, device, def);
+    populate_units (info_obj, def);
     out->info = json_node_new (JSON_NODE_OBJECT);
     json_node_take_object (out->info, info_obj);
 
     caps_obj = json_object_new ();
     populate_capability_fields (caps_obj, device, def);
+    populate_units (caps_obj, def);
     out->capabilities = json_node_new (JSON_NODE_OBJECT);
     json_node_take_object (out->capabilities, caps_obj);
 
@@ -1414,7 +1474,8 @@ pn_zigbee_source_class_init (PnZigbeeSourceClass *klass)
             "powerSource, manufacturerName, modelID, model, "
             "dateCode, softwareBuildID -- the camelCase shape Z2M "
             "emits when configured with include_device_information: "
-            "true, so a Z2M-shape consumer works unchanged.  Fields "
+            "true, so a Z2M-shape consumer works unchanged -- plus "
+            "`units`, the unit of each measured value.  Fields "
             "not in bridge/devices (applicationVersion / "
             "stackVersion / zclVersion / hardwareVersion / "
             "manufacturerID, which Z2M sources from the in-process "

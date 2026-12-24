@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Zigbee Sensor (PnZigbeeSensor) - Pipnode Help</title>
+<link rel="stylesheet" href="help.css">
+</head>
+<body>
+
+<p><a href="help-index.html">&larr; Pipnode help index</a></p>
+
+<h4 id="PnZigbeeSensor">Zigbee Sensor</h4>
+<p>
+<em>Group:</em> Zigbee. <em>Type:</em> <code>PnZigbeeSensor</code>.
+</p>
+<p>
+Sends one reading of a Zigbee sensor as a number in
+<code>data.value</code>: motion, a door or window, smoke, gas, or a
+measurement such as temperature or power. It reads what
+<a href="https://www.zigbee2mqtt.io/">Zigbee2MQTT</a> publishes for the
+device, so wire a <em>Zigbee Source</em> to its input:
+</p>
+<pre>Zigbee Source &rarr; Zigbee Sensor &rarr; LED / Dial / Threshold / Notify / &hellip;</pre>
+
+<h5>Configuration</h5>
+<table>
+  <tr><th>Property</th><th>Description</th></tr>
+  <tr><td><code>friendly-name</code></td>
+      <td>The sensor, by its Zigbee2MQTT name. Empty (the default): every
+          device that reports the property, unless <code>device</code> is
+          set.</td></tr>
+  <tr><td><code>device</code></td>
+      <td>The device's IEEE address (e.g.
+          <code>0xa4c13860befb28ec</code>), as worksheets from peth-nodes
+          give it. Used only while <code>friendly-name</code> is
+          empty.</td></tr>
+  <tr><td><code>property</code></td>
+      <td>Which of the device's values is sent, by its Zigbee2MQTT name;
+          see below. Default <code>temperature</code>. Of several names
+          with commas between, the first one a report has is taken:
+          <code>occupancy, presence</code> covers both kinds of motion
+          sensor. Without a name the node is shown in error.</td></tr>
+  <tr><td><code>mode</code></td>
+      <td>For a yes/no state: <strong>Begins</strong> sends only the
+          <code>1</code>, <strong>Ends</strong> only the <code>0</code>,
+          <strong>Both</strong> (the default) either. A measurement is sent
+          in every mode.</td></tr>
+  <tr><td><code>on-change</code></td>
+      <td>On (the default): a value is sent only when it differs from the
+          last one of the same device. A device repeats all its values in
+          every report. Off: it is sent with every report.</td></tr>
+</table>
+
+<h5>Properties of common sensors</h5>
+<table>
+  <tr><th>Sensor</th><th><code>property</code></th>
+      <th><code>data.value</code></th></tr>
+  <tr><td>Motion</td><td><code>occupancy</code> or
+      <code>presence</code></td><td>1 motion, 0 none</td></tr>
+  <tr><td>Door, window</td><td><code>contact</code></td>
+      <td><strong>1 open, 0 closed</strong>. Zigbee2MQTT tells it the other
+          way round: its <code>contact</code> is true while
+          closed.</td></tr>
+  <tr><td>Smoke, gas</td><td><code>smoke</code>, <code>gas</code>,
+      <code>carbon_monoxide</code></td><td>1 detected, 0 clear</td></tr>
+  <tr><td>Other states</td><td><code>vibration</code>,
+      <code>tamper</code>, <code>battery_low</code>,
+      <code>water_leak</code></td><td>1 yes, 0 no</td></tr>
+  <tr><td>Climate, air</td><td><code>temperature</code>,
+      <code>humidity</code>, <code>pressure</code>,
+      <code>illuminance</code>, <code>co2</code>,
+      <code>soil_moisture</code></td><td>the number</td></tr>
+  <tr><td>Metering plug</td><td><code>power</code>,
+      <code>current</code>, <code>voltage</code>,
+      <code>energy</code></td><td>the number</td></tr>
+  <tr><td>Any</td><td><code>battery</code>,
+      <code>linkquality</code></td><td>the number</td></tr>
+</table>
+<p>
+Any other yes/no or numeric value a device reports works too; the
+<em>Zigbee Devices</em> window and a <em>Debug</em> node show their names.
+Texts, such as a plug's <code>state</code> or a remote's
+<code>action</code>, are not read; there are nodes for those.
+</p>
+
+<h5>What it sends</h5>
+<ul>
+  <li><code>data.value</code> = the number, <code>1.0</code> or
+      <code>0.0</code> for a state</li>
+  <li><code>data.unit</code> = the unit of a measurement, e.g.
+      <code>&deg;C</code>, as the device's exposes give it. It comes with
+      the device block a <em>Zigbee Source</em> adds by default; behind a
+      plain <em>MQTT Source</em> there is no unit.</li>
+  <li><code>data.device</code> = the name of the device</li>
+  <li><code>data.output</code> = a line such as <code>Motion detected on
+      Hall</code>, <code>Back door opened</code> or <code>Kitchen
+      temperature 21.4 &deg;C</code></li>
+  <li><code>data.success</code> = <code>true</code></li>
+</ul>
+<p>The topic and <code>data.payload</code> are left as they came.</p>
+
+<h5>First report after the start</h5>
+<p>
+The first measurement of a device is sent, so a dial need not wait for a
+change. A state counts as at rest until the device reports: smoke, motion or
+an open door in the first report is sent, their absence is not. Most
+sensors report only now and then, so this can come long after the start.
+</p>
+
+<h5>Worksheets from peth-nodes</h5>
+<p>
+The motion, door, smoke, gas and sensor nodes of peth-nodes are loaded as
+this node, with their settings translated. There they need no source; here
+wire a <em>Zigbee Source</em> to them. The sensor node of peth-nodes also
+sends its reading again on any incoming message; this one takes only the
+reports of the device.
+</p>
+
+</body>
+</html>
