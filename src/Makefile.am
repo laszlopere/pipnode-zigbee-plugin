@@ -31,6 +31,8 @@ pipnode_zigbee_la_SOURCES = \
 	pn-zigbee-water-leak.h \
 	pn-zigbee-sensor.c \
 	pn-zigbee-sensor.h \
+	pn-zigbee-silence.c \
+	pn-zigbee-silence.h \
 	pn-zigbee-permit-join.c \
 	pn-zigbee-permit-join.h
 
@@ -70,5 +72,6 @@ pnhelp_DATA = \
 	help/PnZigbeeButton.html \
 	help/PnZigbeeWaterLeak.html \
 	help/PnZigbeeSensor.html \
+	help/PnZigbeeSilence.html \
 	help/PnZigbeePermitJoin.html
 EXTRA_DIST  = $(pnhelp_DATA)

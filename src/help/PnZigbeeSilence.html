@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Zigbee Offline Alarm (PnZigbeeSilence) - Pipnode Help</title>
+<link rel="stylesheet" href="help.css">
+</head>
+<body>
+
+<p><a href="help-index.html">&larr; Pipnode help index</a></p>
+
+<h4 id="PnZigbeeSilence">Zigbee Offline Alarm</h4>
+<p>
+<em>Group:</em> Zigbee. <em>Type:</em> <code>PnZigbeeSilence</code>.
+</p>
+<p>
+Sends one message when a Zigbee device has not been heard from for a set
+number of hours, because it is out of range or its battery is empty, and one
+when it is heard again. It listens to what
+<a href="https://www.zigbee2mqtt.io/">Zigbee2MQTT</a> publishes for the
+device, so wire a <em>Zigbee Source</em> to its input:
+</p>
+<pre>Zigbee Source &rarr; Zigbee Offline Alarm &rarr; Notify / Text to Speech / LED / &hellip;</pre>
+
+<h5>Configuration</h5>
+<table>
+  <tr><th>Property</th><th>Description</th></tr>
+  <tr><td><code>friendly-name</code></td>
+      <td>The device to watch, by its Zigbee2MQTT name. Without this and
+          <code>device</code> the node is shown in error.</td></tr>
+  <tr><td><code>device</code></td>
+      <td>The device's IEEE address (e.g.
+          <code>0xa4c13860befb28ec</code>), as worksheets from peth-nodes
+          give it. Used only while <code>friendly-name</code> is
+          empty.</td></tr>
+  <tr><td><code>hours</code></td>
+      <td>How long without a word from the device before the alarm, 1 to
+          720. The default, 25, suits battery devices, which check in at
+          least once a day. A time shorter than the device's own interval
+          gives false alarms.</td></tr>
+  <tr><td><code>mode</code></td>
+      <td>What the <em>alarm</em> output sends: <strong>Goes
+          silent</strong>, <strong>Heard again</strong>, or
+          <strong>Both</strong> (the default).</td></tr>
+</table>
+
+<h5>Outputs</h5>
+<ul>
+  <li><strong>alarm</strong>: the two changes, for a notification.</li>
+  <li><strong>offline</strong>: the state, for a lamp. It sends both changes
+      in every mode, and also a <code>0</code> when the device is heard for
+      the first time after the start.</li>
+</ul>
+
+<h5>What it sends</h5>
+<ul>
+  <li><code>data.value</code> = <code>1.0</code> silent, <code>0.0</code>
+      heard</li>
+  <li><code>data.silent</code> = the same as <code>true</code> or
+      <code>false</code></li>
+  <li><code>data.output</code> = a line such as <code>Hall has been silent
+      for over 25 h, last heard 2026-12-23 07:40</code> or <code>Hall is
+      heard again</code></li>
+  <li><code>data.last_heard</code> = when the device was last heard, as an
+      ISO 8601 time; missing if it never was</li>
+  <li><code>data.device</code> = the name of the device, as set</li>
+  <li><code>data.success</code> = <code>true</code>, also for the
+      alarm</li>
+</ul>
+
+<h5>When a device counts as heard</h5>
+<p>
+With every report of the device. If Zigbee2MQTT tells when it last heard the
+device (its <code>advanced.last_seen</code> option), that time is taken. It is
+worth turning on: Zigbee2MQTT then also publishes check-ins that tell nothing
+new, and what it publishes on its own, such as every known state when it
+starts, is not mistaken for a sign of life. A report the broker had stored
+(<code>data.retained</code>) counts only with that time in it.
+</p>
+<p>
+The hours are counted from the start of the worksheet until the device is
+heard, so a device that is already silent then is told that much later, or at
+once if a stored report tells it was last seen too long ago. Time the computer
+sleeps or the node is disabled does not count. If the MQTT broker or
+Zigbee2MQTT itself is down for that long, the alarm is raised too.
+</p>
+
+<h5>Worksheets from peth-nodes</h5>
+<p>
+The Zigbee offline alarm of peth-nodes is loaded as this node. There it needs
+no source; here wire a <em>Zigbee Source</em> to it.
+</p>
+
+</body>
+</html>

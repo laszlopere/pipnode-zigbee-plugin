@@ -259,6 +259,7 @@ zb_zigbee_nodes_gui_install (void)
         "PnZigbeeButton",
         "PnZigbeeWaterLeak",
         "PnZigbeeSensor",
+        "PnZigbeeSilence",
     };
     guint i;
 
