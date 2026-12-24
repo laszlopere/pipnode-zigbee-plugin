@@ -35,11 +35,11 @@ device's command topic:
 </p>
 <table>
   <tr><th>Member</th><th>Value</th></tr>
-  <tr><td><code>topic</code></td><td><code>zigbee2mqtt/&lt;friendly-name&gt;/set</code></td></tr>
+  <tr><td><code>topic</code></td><td><code>zigbee2mqtt/&lt;friendly-name&gt;/set</code>, or with the address in place of the name when it is known</td></tr>
   <tr><td><code>data.payload</code></td><td>JSON object <code>{ "state": "ON" }</code> or <code>{ "state": "OFF" }</code></td></tr>
   <tr><td><code>data.value</code></td><td><code>1.0</code> (ON) or <code>0.0</code> (OFF)</td></tr>
   <tr><td><code>data.success</code></td><td><code>true</code></td></tr>
-  <tr><td><code>data.device</code></td><td>the configured friendly name</td></tr>
+  <tr><td><code>data.device</code></td><td>the friendly name, else the address</td></tr>
   <tr><td><code>data.output</code></td><td><code>&lt;name&gt;: command state ON</code></td></tr>
 </table>
 <p>
@@ -60,9 +60,17 @@ fused node.  A message that carries no usable numeric
           <code>livingroom_lamp</code>) to command, stamped into
           <code>zigbee2mqtt/&lt;friendly-name&gt;/set</code>.
           <strong>Mandatory by design</strong> &mdash; an empty value
+          with no <code>device</code> either
           puts the node in the red &ldquo;configuration required&rdquo;
           state and rejects every message, since silently defaulting
           would risk flipping the wrong physical device.</td></tr>
+  <tr><td><code>device</code></td>
+      <td>The device's IEEE address (e.g.
+          <code>0xa4c13860befb28ec</code>).  It stays the same when the
+          device is renamed, so commands go to it,
+          <code>zigbee2mqtt/&lt;address&gt;/set</code>, when it is known.
+          It is filled in when you choose the device by its name in this
+          dialog; changing the name otherwise clears it.</td></tr>
 </table>
 
 <h5>Wiring example</h5>

@@ -82,6 +82,7 @@ tests_table=(
     "test-zigbee-relay-status   pn-zigbee-relay-status.c"
     "test-zigbee-relay-command  pn-zigbee-relay-command.c"
     "test-zigbee-remote         pn-zigbee-remote.c"
+    "test-zigbee-button         pn-zigbee-button.c"
     "test-zigbee-water-leak     pn-zigbee-water-leak.c"
     "test-zigbee-sensor         pn-zigbee-sensor.c"
     "test-zigbee-silence        pn-zigbee-silence.c"

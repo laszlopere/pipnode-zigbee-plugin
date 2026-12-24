@@ -84,7 +84,7 @@ default).
 
 <h5>Configuration</h5>
 <p>
-Both properties are <strong>optional filters</strong>.  Left empty
+All properties are <strong>optional filters</strong>.  Left empty
 (the default) they are wildcards, so the node forwards every press.
 Set either to narrow the node to one specific button and/or one
 specific gesture &mdash; they are ANDed.
@@ -99,7 +99,19 @@ specific gesture &mdash; they are ANDed.
           failing that, the friendly-name tail of the envelope topic
           (<code>zigbee2mqtt/&lt;tail&gt;</code> &mdash; the bare device
           id for an unrenamed device), so you can enter either form.
-          <strong>Empty matches every button.</strong></td></tr>
+          <strong>Empty matches every button</strong>, unless
+          <code>device</code> is set.</td></tr>
+  <tr><td><code>device</code></td>
+      <td>The device's IEEE address (e.g.
+          <code>0xa4c13860befb28ec</code>).  It stays the same when the
+          device is renamed, so it goes before
+          <code>friendly-name</code>.  You need not type it: it is filled
+          in when you choose the device by its name, or when the first
+          report of the device named so arrives through a
+          <em>Zigbee Source</em>, which adds the address to each report as
+          <code>data.payload.device.ieeeAddr</code> by default.  Save the
+          worksheet once to keep it.  Changing the name
+          clears it.</td></tr>
   <tr><td><code>action</code></td>
       <td>When set, only presses whose <code>data.payload.action</code>
           equals this exact value pass (e.g. <code>single</code>,

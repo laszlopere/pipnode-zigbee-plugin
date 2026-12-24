@@ -30,9 +30,15 @@ device, so wire a <em>Zigbee Source</em> to its input:
           <code>device</code> the node is shown in error.</td></tr>
   <tr><td><code>device</code></td>
       <td>The device's IEEE address (e.g.
-          <code>0xa4c13860befb28ec</code>), as worksheets from peth-nodes
-          give it. Used only while <code>friendly-name</code> is
-          empty.</td></tr>
+          <code>0xa4c13860befb28ec</code>).  It stays the same when the
+          device is renamed, so it goes before
+          <code>friendly-name</code>.  You need not type it: it is filled
+          in when you choose the device by its name, or when the first
+          report of the device named so arrives through a
+          <em>Zigbee Source</em>, which adds the address to each report as
+          <code>data.payload.device.ieeeAddr</code> by default.  Save the
+          worksheet once to keep it.  Changing the name
+          clears it.</td></tr>
   <tr><td><code>hours</code></td>
       <td>How long without a word from the device before the alarm, 1 to
           720. The default, 25, suits battery devices, which check in at

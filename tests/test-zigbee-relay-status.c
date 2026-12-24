@@ -212,6 +212,57 @@ test_visual_state (void)
     g_object_unref (node);
 }
 
+/* @msg with the address block a #PnZigbeeSource injects. */
+static PnMessage *
+with_address (PnMessage *msg, const char *address)
+{
+    JsonObject *payload = json_node_get_object (
+            pn_message_get_member (msg, "payload"));
+    JsonObject *device  = json_object_new ();
+
+    json_object_set_string_member (device, "ieeeAddr", address);
+    json_object_set_object_member (payload, "device", device);
+    return msg;
+}
+
+#define ADDRESS "0xa4c13860befb28ec"
+
+/* Give @node the message, and tell whether it was sent on. */
+static gboolean
+passes (PnNode *node, TCapture *cap, PnMessage *msg)
+{
+    const guint before = cap->count;
+
+    pn_node_receive_message (node, msg);
+    g_object_unref (msg);
+    return cap->count > before;
+}
+
+static void
+test_device_address (void)
+{
+    PnNode  *node = make_node (NULL);
+    TCapture cap;
+
+    g_object_set (node, "device", ADDRESS, NULL);
+    CHECK_FALSE (pn_node_get_has_error (node));
+    t_capture_attach (node, &cap);
+
+    CHECK (passes (node, &cap, with_address (
+            state_publish ("zigbee2mqtt/lamp", "ON"), ADDRESS)));
+    CHECK_STR_EQ (json_object_get_string_member (
+            pn_message_get_data (cap.last), "device"), ADDRESS);
+    CHECK (passes (node, &cap,
+                   state_publish ("zigbee2mqtt/" ADDRESS, "ON")));
+    CHECK_FALSE (passes (node, &cap, with_address (
+            state_publish ("zigbee2mqtt/fan", "ON"), "0x01")));
+    CHECK_FALSE (passes (node, &cap, state_publish (
+            "zigbee2mqtt/" ADDRESS "/set", "ON")));
+
+    t_capture_clear (&cap);
+    g_object_unref (node);
+}
+
 int
 main (int argc, char **argv)
 {
@@ -223,5 +274,6 @@ main (int argc, char **argv)
     t_add ("non_binary_state_dropped",      test_non_binary_state_dropped);
     t_add ("state_match_case_insensitive",  test_state_match_is_case_insensitive);
     t_add ("visual_state",                  test_visual_state);
+    t_add ("device_address",                test_device_address);
     return t_run ();
 }

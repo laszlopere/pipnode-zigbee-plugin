@@ -24,6 +24,8 @@
 
 #include "pn-zigbee-button.h"
 
+#include "pn-zigbee-device.h"
+
 #include <pn-message.h>
 
 #include <json-glib/json-glib.h>
@@ -52,6 +54,10 @@ struct _PnZigbeeButton
      * specific gesture. */
     gchar *friendly_name;
     gchar *action;
+
+    /* IEEE address of the device; goes before friendly_name, see
+     * pn-zigbee-device.h. */
+    gchar *device;
 };
 
 G_DEFINE_TYPE (PnZigbeeButton, pn_zigbee_button, PN_TYPE_NODE)
@@ -59,6 +65,7 @@ G_DEFINE_TYPE (PnZigbeeButton, pn_zigbee_button, PN_TYPE_NODE)
 enum {
     PROP_0,
     PROP_FRIENDLY_NAME,
+    PROP_DEVICE,
     PROP_ACTION,
     N_PROPS,
 };
@@ -155,45 +162,15 @@ resolve_button_name (
     return "unknown";
 }
 
-/** Does @message's button match the configured friendly-name filter?
- *  An empty filter is a wildcard.  Otherwise it matches when the
- *  configured name equals either the injected
- *  `data.payload.device.friendlyName` or the friendly-name tail of the
- *  envelope topic, so the filter works whether or not an upstream
- *  #PnZigbeeSource injected the device block (the user can configure
- *  either the Z2M friendly name or the bare device id). */
+/** Does @message come from the configured button?  By the `device`
+ *  address, else by the friendly name; without both every device
+ *  matches. */
 static gboolean
-friendly_name_matches (
-        PnZigbeeButton *self,
-        PnMessage      *message,
-        JsonObject     *payload)
+device_matches (PnZigbeeButton *self, PnMessage *message)
 {
-    const gchar *topic;
-
-    if (self->friendly_name == NULL || *self->friendly_name == '\0')
+    if (self->friendly_name == NULL && self->device == NULL)
         return TRUE;
-
-    if (payload != NULL && json_object_has_member (payload, "device"))
-    {
-        JsonNode *device_node = json_object_get_member (payload, "device");
-        if (device_node != NULL && JSON_NODE_HOLDS_OBJECT (device_node))
-        {
-            const gchar *fname = peek_nonempty_string (
-                    json_node_get_object (device_node), "friendlyName");
-            if (fname != NULL && g_strcmp0 (fname, self->friendly_name) == 0)
-                return TRUE;
-        }
-    }
-
-    topic = pn_message_get_topic (message);
-    if (topic != NULL && g_str_has_prefix (topic, PN_ZIGBEE_BASE_TOPIC "/"))
-    {
-        const gchar *tail = topic + strlen (PN_ZIGBEE_BASE_TOPIC "/");
-        if (g_strcmp0 (tail, self->friendly_name) == 0)
-            return TRUE;
-    }
-
-    return FALSE;
+    return zb_device_matches (message, self->friendly_name, &self->device);
 }
 
 /* ------------------------------------------------------------------ */
@@ -233,7 +210,7 @@ pn_zigbee_button_receive (
      * wildcard, so the generic "forward every press" behaviour is the
      * default.  A configured value narrows the node to one button
      * and/or one gesture. */
-    if (!friendly_name_matches (self, message, payload))
+    if (!device_matches (self, message))
         return;
     if (self->action != NULL && *self->action != '\0' &&
         g_strcmp0 (action, self->action) != 0)
@@ -301,6 +278,9 @@ pn_zigbee_button_get_property (
     case PROP_FRIENDLY_NAME:
         g_value_set_string (value, self->friendly_name);
         break;
+    case PROP_DEVICE:
+        g_value_set_string (value, self->device);
+        break;
     case PROP_ACTION:
         g_value_set_string (value, self->action);
         break;
@@ -317,12 +297,23 @@ pn_zigbee_button_set_property (
         GParamSpec   *pspec)
 {
     PnZigbeeButton *self = PN_ZIGBEE_BUTTON (object);
+    gboolean        cleared;
 
     switch (prop_id)
     {
     case PROP_FRIENDLY_NAME:
+        cleared = zb_device_name_changes (self->friendly_name,
+                                          g_value_get_string (value),
+                                          &self->device);
         set_string_filter (self, &self->friendly_name,
                            g_value_get_string (value), PROP_FRIENDLY_NAME);
+        if (cleared)
+            g_object_notify_by_pspec (object, props[PROP_DEVICE]);
+        break;
+    case PROP_DEVICE:
+        g_free (self->device);
+        self->device = zb_device_normalize (g_value_get_string (value));
+        g_object_notify_by_pspec (object, props[PROP_DEVICE]);
         break;
     case PROP_ACTION:
         set_string_filter (self, &self->action,
@@ -343,6 +334,7 @@ pn_zigbee_button_finalize (GObject *object)
     PnZigbeeButton *self = PN_ZIGBEE_BUTTON (object);
 
     g_clear_pointer (&self->friendly_name, g_free);
+    g_clear_pointer (&self->device,        g_free);
     g_clear_pointer (&self->action,        g_free);
 
     G_OBJECT_CLASS (pn_zigbee_button_parent_class)->finalize (object);
@@ -377,6 +369,12 @@ pn_zigbee_button_class_init (PnZigbeeButtonClass *klass)
             "friendly-name tail of the envelope topic "
             "(zigbee2mqtt/<tail>, the bare device id for an unrenamed "
             "device).  Empty (default) matches every button.",
+            NULL,
+            G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS);
+
+    props[PROP_DEVICE] = g_param_spec_string (
+            "device", "Device",
+            ZB_DEVICE_BLURB,
             NULL,
             G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS);
 

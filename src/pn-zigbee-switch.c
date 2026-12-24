@@ -66,8 +66,8 @@ struct _PnZigbeeSwitch
      * flipping the wrong physical device. */
     gchar *friendly_name;
 
-    /* IEEE address of the device, from a peth-nodes worksheet; used only
-     * while friendly_name is empty. */
+    /* IEEE address of the device; goes before friendly_name, see
+     * pn-zigbee-device.h. */
     gchar *device;
 
     /* The command the device has yet to confirm: confirm_id is the timer
@@ -91,11 +91,10 @@ enum {
 
 static GParamSpec *props[N_PROPS];
 
-/** What the node is bound to and commands: its friendly name, else its
- *  device's IEEE address (Zigbee2MQTT takes either in a /set topic), or
- *  %NULL when it is not configured. */
+/** The device's name for people: its friendly name, else its IEEE
+ *  address, or %NULL when the node is not configured. */
 static const gchar *
-zigbee_switch_target (PnZigbeeSwitch *self)
+zigbee_switch_label (PnZigbeeSwitch *self)
 {
     if (self->friendly_name != NULL && *self->friendly_name != '\0')
         return self->friendly_name;
@@ -121,7 +120,7 @@ pn_zigbee_switch_apply_visual_state (PnSwitch *base)
     PnColor         magenta = { 0.78, 0.27, 0.60, 1.0 };
     gboolean        configured;
 
-    configured = zigbee_switch_target (self) != NULL;
+    configured = zigbee_switch_label (self) != NULL;
 
     pn_node_set_color (node, &magenta);
     pn_node_set_icon  (node, PN_ZIGBEE_SWITCH_ICON);
@@ -189,7 +188,7 @@ pn_zigbee_switch_confirm_timeout (PnZigbeeSwitch *self)
     pn_node_log_warning (PN_NODE (self),
                          "%s did not confirm the command state %s within "
                          "%d seconds",
-                         zigbee_switch_target (self),
+                         zigbee_switch_label (self),
                          self->commanded_on ? "ON" : "OFF",
                          PN_ZIGBEE_SWITCH_CONFIRM_SECONDS);
     set_unconfirmed (self, TRUE);
@@ -273,7 +272,7 @@ pn_zigbee_switch_build_outbound_message (PnSwitch *base)
 {
     PnZigbeeSwitch *self = PN_ZIGBEE_SWITCH (base);
     PnNode         *node = PN_NODE (self);
-    const gchar    *target = zigbee_switch_target (self);
+    const gchar    *label = zigbee_switch_label (self);
     PnMessage      *msg;
     JsonObject     *payload_obj;
     JsonNode       *payload_node;
@@ -289,7 +288,7 @@ pn_zigbee_switch_build_outbound_message (PnSwitch *base)
      * node does not silently publish to an empty
      * `zigbee2mqtt//set` topic.  The red ❗ visual already nags the
      * user to configure the field. */
-    if (target == NULL)
+    if (label == NULL)
     {
         pn_node_log_warning (node,
                              "no friendly_name configured; emitting the base "
@@ -298,8 +297,11 @@ pn_zigbee_switch_build_outbound_message (PnSwitch *base)
     }
 
     msg   = pn_message_new (node, NULL);
+
+    /* Zigbee2MQTT takes the address in place of the name, and that one is
+     * still right after the device was renamed. */
     topic = g_strdup_printf ("%s/%s/set", PN_ZIGBEE_BASE_TOPIC,
-                             target);
+                             self->device != NULL ? self->device : label);
     pn_message_set_topic (msg, topic);
     g_free (topic);
 
@@ -318,10 +320,10 @@ pn_zigbee_switch_build_outbound_message (PnSwitch *base)
 
     pn_message_set_double  (msg, "value",   on ? 1.0 : 0.0);
     pn_message_set_boolean (msg, "success", TRUE);
-    pn_message_set_string  (msg, "device",  target);
+    pn_message_set_string  (msg, "device",  label);
 
     output = g_strdup_printf ("%s: command state %s",
-                              target, on ? "ON" : "OFF");
+                              label, on ? "ON" : "OFF");
     pn_message_set_string (msg, "output", output);
     g_free (output);
 
@@ -333,29 +335,6 @@ pn_zigbee_switch_build_outbound_message (PnSwitch *base)
 /* ------------------------------------------------------------------ */
 /*  Inbound -- Z2M state decode, latch sync silently                   */
 /* ------------------------------------------------------------------ */
-
-/** Z2M publishes a device's full state on the bare friendly-name
- *  topic (`zigbee2mqtt/<friendly_name>`).  Per-feature sub-topics
- *  exist (`/availability`, `/set`, etc.) but the state object lives
- *  at the bare path.  Exact-match here so a sibling endpoint named
- *  "lamp" does not steal publishes destined for "lamp_bedroom". */
-static gboolean
-topic_matches_zigbee_state (
-        const gchar *topic,
-        const gchar *friendly_name)
-{
-    gchar    *expected;
-    gboolean  match;
-
-    if (topic == NULL || *topic == '\0' ||
-        friendly_name == NULL || *friendly_name == '\0')
-        return FALSE;
-
-    expected = g_strdup_printf ("%s/%s", PN_ZIGBEE_BASE_TOPIC, friendly_name);
-    match    = (g_strcmp0 (topic, expected) == 0);
-    g_free (expected);
-    return match;
-}
 
 /** Pull a string `data.payload.state` value off @message.  Z2M
  *  publishes a JSON object payload (`{"state":"ON","linkquality":...}`),
@@ -414,16 +393,12 @@ pn_zigbee_switch_receive (
     PnZigbeeSwitch *self = PN_ZIGBEE_SWITCH (node);
     PnSwitch       *base = PN_SWITCH (node);
     const gchar    *state;
-    const gchar    *topic;
     gboolean        want_on;
 
-    if (zigbee_switch_target (self) == NULL)
+    if (zigbee_switch_label (self) == NULL)
         return;
 
-    topic = pn_message_get_topic (message);
-    if (self->friendly_name != NULL && *self->friendly_name != '\0'
-        ? !topic_matches_zigbee_state (topic, self->friendly_name)
-        : !zb_device_matches (message, self->device))
+    if (!zb_device_matches (message, self->friendly_name, &self->device))
         return;
 
     state = get_payload_state_string (message);
@@ -446,7 +421,7 @@ pn_zigbee_switch_receive (
          * state == NULL and stays quiet, since Z2M publishes every
          * attribute update on this same topic (PLUGINS §12, channel 3). */
         pn_node_log_info (node, "ignoring unrecognized state \"%s\" for %s",
-                          state, zigbee_switch_target (self));
+                          state, zigbee_switch_label (self));
         return;
     }
 
@@ -475,7 +450,9 @@ zigbee_switch_set_name (
     /* Normalise NULL / "" so both forms produce the same unconfigured
      * state, but round-trip whatever the caller passed so the dialog
      * sees a stable value on notify::friendly-name. */
-    gchar *replacement = (name != NULL) ? g_strdup (name) : NULL;
+    gchar    *replacement = (name != NULL) ? g_strdup (name) : NULL;
+    gboolean  cleared     = zb_device_name_changes (self->friendly_name, name,
+                                                    &self->device);
 
     g_free (self->friendly_name);
     self->friendly_name = replacement;
@@ -483,6 +460,8 @@ zigbee_switch_set_name (
     target_changed (self);
 
     g_object_notify_by_pspec (G_OBJECT (self), props[PROP_FRIENDLY_NAME]);
+    if (cleared)
+        g_object_notify_by_pspec (G_OBJECT (self), props[PROP_DEVICE]);
 }
 
 static void
@@ -622,12 +601,8 @@ pn_zigbee_switch_class_init (PnZigbeeSwitchClass *klass)
 
     props[PROP_DEVICE] = g_param_spec_string (
             "device", "Device",
-            "IEEE address of the device (e.g. 0xa4c13860befb28ec), as "
-            "worksheets from peth-nodes give it.  Used only while the "
-            "friendly name is empty.  A renamed device is recognised by "
-            "the address an upstream Zigbee Source injects as "
-            "data.payload.device.ieeeAddr.  Commands "
-            "then go to zigbee2mqtt/<address>/set.",
+            ZB_DEVICE_BLURB "  Commands go to "
+            "zigbee2mqtt/<address>/set.",
             NULL,
             G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS);
 

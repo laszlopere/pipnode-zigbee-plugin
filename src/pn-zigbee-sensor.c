@@ -196,22 +196,13 @@ device_name (PnMessage *message, JsonObject *payload)
     return topic;
 }
 
-/** Is @message, of the device @name, from the device this node is set to? */
+/** Is @message from the device this node is set to? */
 static gboolean
-device_selected (PnZigbeeSensor *self, PnMessage *message, const gchar *name)
+device_selected (PnZigbeeSensor *self, PnMessage *message)
 {
-    const gchar *topic = pn_message_get_topic (message);
-
-    if (self->friendly_name == NULL)
-        return self->device == NULL ||
-               zb_device_matches (message, self->device);
-
-    /* The topic too: a device block can carry an older name. */
-    return strcmp (name, self->friendly_name) == 0 ||
-           (topic != NULL &&
-            g_str_has_prefix (topic, PN_ZIGBEE_TOPIC_PREFIX) &&
-            strcmp (topic + strlen (PN_ZIGBEE_TOPIC_PREFIX),
-                    self->friendly_name) == 0);
+    if (self->friendly_name == NULL && self->device == NULL)
+        return TRUE;
+    return zb_device_matches (message, self->friendly_name, &self->device);
 }
 
 /* ------------------------------------------------------------------ */
@@ -302,7 +293,7 @@ pn_zigbee_sensor_receive (PnNode *node, PnMessage *message)
         return;
 
     name = device_name (message, payload);
-    if (!device_selected (self, message, name))
+    if (!device_selected (self, message))
         return;
 
     last = g_hash_table_lookup (self->last_value, name);
@@ -400,9 +391,15 @@ pn_zigbee_sensor_set_property (GObject *object, guint prop_id,
     switch (prop_id)
     {
     case PROP_FRIENDLY_NAME:
+    {
+        gchar *name = zb_device_normalize (g_value_get_string (value));
+
+        if (zb_device_name_changes (self->friendly_name, name, &self->device))
+            g_object_notify_by_pspec (object, props[PROP_DEVICE]);
         g_free (self->friendly_name);
-        self->friendly_name = zb_device_normalize (g_value_get_string (value));
+        self->friendly_name = name;
         break;
+    }
     case PROP_DEVICE:
         g_free (self->device);
         self->device = zb_device_normalize (g_value_get_string (value));
@@ -467,11 +464,7 @@ pn_zigbee_sensor_class_init (PnZigbeeSensorClass *klass)
 
     props[PROP_DEVICE] = g_param_spec_string (
             "device", "Device",
-            "IEEE address of the device (e.g. 0xa4c13860befb28ec), as "
-            "worksheets from peth-nodes give it.  Used only while the "
-            "friendly name is empty.  A renamed device is recognised by "
-            "the address an upstream Zigbee Source injects as "
-            "data.payload.device.ieeeAddr.",
+            ZB_DEVICE_BLURB,
             NULL,
             G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS);
 

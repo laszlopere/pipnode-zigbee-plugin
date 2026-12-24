@@ -113,6 +113,17 @@ gchar *zb_name_registry_lookup_type (const gchar *name);
 gchar *zb_name_registry_lookup_category (const gchar *name);
 
 /**
+ * zb_name_registry_lookup_address:
+ * @name: a friendly name (typically one returned by zb_name_registry_get_names())
+ *
+ * The IEEE address of the device that has, or last had, the name @name.
+ *
+ * Returns: (transfer full) (nullable): a newly-allocated address, or %NULL
+ *   when @name is unknown.  Free with g_free().
+ */
+gchar *zb_name_registry_lookup_address (const gchar *name);
+
+/**
  * zb_name_registry_get_object:
  *
  * The registry's backing #GObject, which emits a parameterless "changed"

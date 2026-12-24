@@ -46,7 +46,7 @@ struct _PnZigbeeSilence
 {
     PnNode parent_instance;
 
-    /* The device: by name, else by IEEE address.  Without either there is
+    /* The device: by IEEE address, else by name.  Without either there is
      * nothing to watch. */
     gchar *friendly_name;
     gchar *device;
@@ -298,11 +298,9 @@ on_disabled_changed (PnZigbeeSilence *self)
 
 /** Is @message a report of the watched device? */
 static gboolean
-is_from_device (PnZigbeeSilence *self, PnMessage *message,
-                JsonObject *payload)
+is_from_device (PnZigbeeSilence *self, PnMessage *message)
 {
     const gchar *topic = pn_message_get_topic (message);
-    JsonNode    *n;
 
     /* The bridge's own messages, and commands to the device. */
     if (topic != NULL &&
@@ -311,22 +309,7 @@ is_from_device (PnZigbeeSilence *self, PnMessage *message,
          g_str_has_suffix (topic, "/get")))
         return FALSE;
 
-    if (self->friendly_name == NULL)
-        return zb_device_matches (message, self->device);
-
-    if (topic != NULL && g_str_has_prefix (topic, PN_ZIGBEE_TOPIC_PREFIX) &&
-        strcmp (topic + strlen (PN_ZIGBEE_TOPIC_PREFIX),
-                self->friendly_name) == 0)
-        return TRUE;
-
-    /* The name in the device block a Zigbee Source adds. */
-    n = json_object_get_member (payload, "device");
-    if (n == NULL || !JSON_NODE_HOLDS_OBJECT (n))
-        return FALSE;
-    n = json_object_get_member (json_node_get_object (n), "friendlyName");
-    return n != NULL && JSON_NODE_HOLDS_VALUE (n) &&
-           json_node_get_value_type (n) == G_TYPE_STRING &&
-           strcmp (json_node_get_string (n), self->friendly_name) == 0;
+    return zb_device_matches (message, self->friendly_name, &self->device);
 }
 
 /** When the bridge last heard the device, by the `last_seen` in @payload:
@@ -397,7 +380,7 @@ pn_zigbee_silence_receive (PnNode *node, PnMessage *message)
         !JSON_NODE_HOLDS_OBJECT (payload_node))
         return;
     payload = json_node_get_object (payload_node);
-    if (!is_from_device (self, message, payload))
+    if (!is_from_device (self, message))
         return;
 
     at = last_seen (payload);
@@ -444,6 +427,9 @@ set_device (PnZigbeeSilence *self, gchar **field, const gchar *value)
         g_free (copy);
         return;
     }
+    if (field == &self->friendly_name &&
+        zb_device_name_changes (self->friendly_name, copy, &self->device))
+        g_object_notify_by_pspec (G_OBJECT (self), props[PROP_DEVICE]);
     g_free (*field);
     *field = copy;
 
@@ -558,11 +544,7 @@ pn_zigbee_silence_class_init (PnZigbeeSilenceClass *klass)
 
     props[PROP_DEVICE] = g_param_spec_string (
             "device", "Device",
-            "IEEE address of the device (e.g. 0xa4c13860befb28ec), as "
-            "worksheets from peth-nodes give it.  Used only while the "
-            "friendly name is empty.  A renamed device is recognised by "
-            "the address an upstream Zigbee Source injects as "
-            "data.payload.device.ieeeAddr.",
+            ZB_DEVICE_BLURB,
             NULL,
             G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS);
 

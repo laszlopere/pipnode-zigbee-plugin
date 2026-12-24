@@ -238,11 +238,13 @@ test_device (void)
     feed (node, "zigbee2mqtt/" ADDRESS, "{\"temperature\":22}");
     CHECK_INT_EQ (cap.count, 4);
 
-    /* The friendly name goes before the address. */
+    /* The address goes before the friendly name, which decides on a report
+     * without an address. */
     g_object_set (node, "friendly-name", "a", NULL);
-    feed (node, "zigbee2mqtt/" ADDRESS, "{\"temperature\":23}");
+    feed (node, "zigbee2mqtt/a", "{\"temperature\":23,\"device\":"
+          "{\"friendlyName\":\"a\",\"ieeeAddr\":\"0x01\"}}");
     CHECK_INT_EQ (cap.count, 4);
-    feed (node, "zigbee2mqtt/a", "{\"temperature\":23}");
+    feed (node, "zigbee2mqtt/a", "{\"temperature\":24}");
     CHECK_INT_EQ (cap.count, 5);
 
     done (node, &cap);

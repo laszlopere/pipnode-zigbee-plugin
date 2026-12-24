@@ -280,6 +280,27 @@ case_sorted (void)
     g_ptr_array_unref (names);
 }
 
+/* The address follows the name to the device that has it now. */
+static void
+case_records_address (void)
+{
+    gchar *address;
+
+    ingest ("[{\"friendly_name\":\"reg_addr\",\"ieee_address\":\"0x01\"},"
+            " {\"friendly_name\":\"reg_no_addr\"}]");
+    address = zb_name_registry_lookup_address ("reg_addr");
+    CHECK_STR_EQ (address, "0x01");
+    g_free (address);
+    CHECK_NULL (zb_name_registry_lookup_address ("reg_no_addr"));
+    CHECK_NULL (zb_name_registry_lookup_address ("reg_unknown"));
+    CHECK_NULL (zb_name_registry_lookup_address (NULL));
+
+    ingest ("[{\"friendly_name\":\"reg_addr\",\"ieee_address\":\"0x02\"}]");
+    address = zb_name_registry_lookup_address ("reg_addr");
+    CHECK_STR_EQ (address, "0x02");
+    g_free (address);
+}
+
 /* The "changed" signal fires exactly when the set actually grows: on a new
  * name, but not when re-ingesting names already known. */
 static guint changed_hits;
@@ -326,6 +347,7 @@ main (int argc, char **argv)
     t_add ("skips_unusable",         case_skips_unusable);
     t_add ("ignores_malformed",      case_ignores_malformed);
     t_add ("sorted",                 case_sorted);
+    t_add ("records_address",        case_records_address);
     t_add ("changed_signal",         case_changed_signal);
 
     return t_run ();

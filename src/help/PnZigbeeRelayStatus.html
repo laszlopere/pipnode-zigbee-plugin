@@ -41,7 +41,7 @@ message into the canonical pipnode contract:
   <tr><th>Member</th><th>Value</th></tr>
   <tr><td><code>data.value</code></td><td><code>1.0</code> (ON) or <code>0.0</code> (OFF)</td></tr>
   <tr><td><code>data.success</code></td><td><code>true</code></td></tr>
-  <tr><td><code>data.device</code></td><td>the configured friendly name</td></tr>
+  <tr><td><code>data.device</code></td><td>the friendly name, else the address</td></tr>
   <tr><td><code>data.output</code></td><td><code>&lt;name&gt;: state ON</code></td></tr>
 </table>
 <p>
@@ -63,10 +63,22 @@ observer with no latch to sync, and it never rewrites the topic to a
           <code>livingroom_lamp</code>) the filter listens for, matched
           as the exact tail of
           <code>zigbee2mqtt/&lt;friendly-name&gt;</code>.
-          <strong>Mandatory</strong> &mdash; an empty value puts the
+          <strong>Mandatory</strong> &mdash; an empty value
+          with no <code>device</code> either puts the
           node in the red &ldquo;configuration required&rdquo; state and
           rejects every message, since there is no sensible default
           device to pick on the user's behalf.</td></tr>
+  <tr><td><code>device</code></td>
+      <td>The device's IEEE address (e.g.
+          <code>0xa4c13860befb28ec</code>).  It stays the same when the
+          device is renamed, so it goes before
+          <code>friendly-name</code>.  You need not type it: it is filled
+          in when you choose the device by its name, or when the first
+          report of the device named so arrives through a
+          <em>Zigbee Source</em>, which adds the address to each report as
+          <code>data.payload.device.ieeeAddr</code> by default.  Save the
+          worksheet once to keep it.  Changing the name
+          clears it.</td></tr>
 </table>
 
 <h5>Wiring example</h5>

@@ -52,8 +52,8 @@ struct _PnZigbeeWaterLeak
      * specific sensor. */
     gchar *friendly_name;
 
-    /* IEEE address of the device, from a peth-nodes worksheet; used only
-     * while friendly_name is empty. */
+    /* IEEE address of the device; goes before friendly_name, see
+     * pn-zigbee-device.h. */
     gchar *device;
 
     /* Which water_leak edges to forward (begin / end / both). */
@@ -225,46 +225,15 @@ resolve_sensor_name (
     return "unknown";
 }
 
-/** Does @message's sensor match the configured friendly-name filter?
- *  Without one the `device` address decides, and without both every
- *  device matches.  Otherwise it matches when the
- *  configured name equals either the injected
- *  `data.payload.device.friendlyName` or the friendly-name tail of the
- *  envelope topic, so the filter works whether or not an upstream
- *  #PnZigbeeSource injected the device block. */
+/** Does @message come from the configured sensor?  By the `device`
+ *  address, else by the friendly name; without both every device
+ *  matches. */
 static gboolean
-friendly_name_matches (
-        PnZigbeeWaterLeak *self,
-        PnMessage         *message,
-        JsonObject        *payload)
+device_matches (PnZigbeeWaterLeak *self, PnMessage *message)
 {
-    const gchar *topic;
-
-    if (self->friendly_name == NULL || *self->friendly_name == '\0')
-        return self->device == NULL ||
-               zb_device_matches (message, self->device);
-
-    if (payload != NULL && json_object_has_member (payload, "device"))
-    {
-        JsonNode *device_node = json_object_get_member (payload, "device");
-        if (device_node != NULL && JSON_NODE_HOLDS_OBJECT (device_node))
-        {
-            const gchar *fname = peek_nonempty_string (
-                    json_node_get_object (device_node), "friendlyName");
-            if (fname != NULL && g_strcmp0 (fname, self->friendly_name) == 0)
-                return TRUE;
-        }
-    }
-
-    topic = pn_message_get_topic (message);
-    if (topic != NULL && g_str_has_prefix (topic, PN_ZIGBEE_BASE_TOPIC "/"))
-    {
-        const gchar *tail = topic + strlen (PN_ZIGBEE_BASE_TOPIC "/");
-        if (g_strcmp0 (tail, self->friendly_name) == 0)
-            return TRUE;
-    }
-
-    return FALSE;
+    if (self->friendly_name == NULL && self->device == NULL)
+        return TRUE;
+    return zb_device_matches (message, self->friendly_name, &self->device);
 }
 
 /** Does this node forward an edge that ends in @leaking, given its
@@ -327,7 +296,7 @@ pn_zigbee_water_leak_receive (
         return;
 
     /* Optional device filter: empty friendly-name is a wildcard. */
-    if (!friendly_name_matches (self, message, payload))
+    if (!device_matches (self, message))
         return;
 
     name = resolve_sensor_name (message, payload);
@@ -381,6 +350,7 @@ set_friendly_name (
 {
     gchar *replacement = (value != NULL && *value != '\0')
                        ? g_strdup (value) : NULL;
+    gboolean cleared;
 
     if (g_strcmp0 (self->friendly_name, replacement) == 0)
     {
@@ -388,9 +358,13 @@ set_friendly_name (
         return;
     }
 
+    cleared = zb_device_name_changes (self->friendly_name, replacement,
+                                      &self->device);
     g_free (self->friendly_name);
     self->friendly_name = replacement;
     g_object_notify_by_pspec (G_OBJECT (self), props[PROP_FRIENDLY_NAME]);
+    if (cleared)
+        g_object_notify_by_pspec (G_OBJECT (self), props[PROP_DEVICE]);
 }
 
 static void
@@ -503,11 +477,7 @@ pn_zigbee_water_leak_class_init (PnZigbeeWaterLeakClass *klass)
 
     props[PROP_DEVICE] = g_param_spec_string (
             "device", "Device",
-            "IEEE address of the device (e.g. 0xa4c13860befb28ec), as "
-            "worksheets from peth-nodes give it.  Used only while the "
-            "friendly name is empty.  A renamed device is recognised by "
-            "the address an upstream Zigbee Source injects as "
-            "data.payload.device.ieeeAddr.",
+            ZB_DEVICE_BLURB,
             NULL,
             G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS);
 

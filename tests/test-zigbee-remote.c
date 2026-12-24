@@ -204,7 +204,7 @@ test_device_address (void)
     PnNode     *node = PN_NODE (pn_zigbee_remote_new ());
     TCapture    cap;
     PnMessage  *msgs[6];
-    int         want[6] = { 1, 0, 1, 0, 0, 1 };
+    int         want[6] = { 1, 0, 1, 0, 1, 0 };
     int         i, sent = 0;
 
     g_object_set (node, "device", " 0xA4C13860BEFB28EC ", NULL);
@@ -215,7 +215,7 @@ test_device_address (void)
     msgs[2] = press ("zigbee2mqtt/" ADDRESS, "on", NULL);  /* not renamed */
     msgs[3] = press ("zigbee2mqtt/btn", "on", NULL);       /* cannot tell */
 
-    /* A friendly name goes before the address. */
+    /* The address goes before a friendly name. */
     msgs[4] = with_address (press ("zigbee2mqtt/btn", "on", NULL), ADDRESS);
     msgs[5] = with_address (press ("zigbee2mqtt/other", "on", NULL), "0x01");
 

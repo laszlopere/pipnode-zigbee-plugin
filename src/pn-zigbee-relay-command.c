@@ -24,6 +24,8 @@
 
 #include "pn-zigbee-relay-command.h"
 
+#include "pn-zigbee-device.h"
+
 #include <pn-message.h>
 
 #include <json-glib/json-glib.h>
@@ -52,6 +54,10 @@ struct _PnZigbeeRelayCommand
      * safe default we could pick on the user's behalf, since silently
      * defaulting would risk flipping the wrong physical device. */
     gchar *friendly_name;
+
+    /* IEEE address of the device; goes before friendly_name, see
+     * pn-zigbee-device.h. */
+    gchar *device;
 };
 
 G_DEFINE_TYPE (PnZigbeeRelayCommand, pn_zigbee_relay_command, PN_TYPE_NODE)
@@ -59,10 +65,21 @@ G_DEFINE_TYPE (PnZigbeeRelayCommand, pn_zigbee_relay_command, PN_TYPE_NODE)
 enum {
     PROP_0,
     PROP_FRIENDLY_NAME,
+    PROP_DEVICE,
     N_PROPS,
 };
 
 static GParamSpec *props[N_PROPS];
+
+/** The device's name for people: its friendly name, else its IEEE
+ *  address, or %NULL when the node is not configured. */
+static const gchar *
+device_label (PnZigbeeRelayCommand *self)
+{
+    if (self->friendly_name != NULL && *self->friendly_name != '\0')
+        return self->friendly_name;
+    return self->device;
+}
 
 /* ------------------------------------------------------------------ */
 /*  Visual state                                                       */
@@ -71,8 +88,8 @@ static GParamSpec *props[N_PROPS];
 /** Keeps the Zigbee identity (magenta + toggle glyph, matching the rest
  *  of the palette) set unconditionally on the *instance* -- which is
  *  what the worksheet body reads -- and toggles the host's has-error
- *  overlay (red body + ❗) while the friendly-name field is empty, the
- *  way PLUGINS §12 prescribes. */
+ *  overlay (red body + ❗) while no device is chosen, the way
+ *  PLUGINS §12 prescribes. */
 static void
 apply_visual_state (
         PnZigbeeRelayCommand *self,
@@ -138,6 +155,7 @@ pn_zigbee_relay_command_receive (
         PnMessage *message)
 {
     PnZigbeeRelayCommand *self = PN_ZIGBEE_RELAY_COMMAND (node);
+    const gchar          *label = device_label (self);
     JsonObject           *payload_obj;
     JsonNode             *payload_node;
     gdouble               value;
@@ -146,9 +164,9 @@ pn_zigbee_relay_command_receive (
     gchar                *output;
 
     /* Unconfigured nodes drop every message -- the whole point of the
-     * mandatory friendly-name field is that we must never command a
-     * physical device without an explicit per-instance target. */
-    if (self->friendly_name == NULL || *self->friendly_name == '\0')
+     * mandatory device is that we must never command a physical device
+     * without an explicit per-instance target. */
+    if (label == NULL)
         return;
 
     /* Messages without a usable numeric value leave the device alone --
@@ -161,7 +179,7 @@ pn_zigbee_relay_command_receive (
          * than dropping silently (PLUGINS §12, channel 3). */
         pn_node_log_warning (node,
                              "ignoring input for %s: no usable numeric value",
-                             self->friendly_name);
+                             label);
         return;
     }
 
@@ -170,9 +188,11 @@ pn_zigbee_relay_command_receive (
     /* Rewrite the envelope topic so a downstream PnMqttSink publishes
      * straight to the Z2M command topic without an intervening PnRewrite
      * step.  The plain `zigbee2mqtt/<dev>/set` shape matches what Z2M
-     * itself documents and reads cleanly on the Debug pane. */
+     * itself documents and reads cleanly on the Debug pane.  Z2M takes
+     * the address in place of the name, and that one is still right after
+     * the device was renamed. */
     topic = g_strdup_printf ("%s/%s/set", PN_ZIGBEE_BASE_TOPIC,
-                             self->friendly_name);
+                             self->device != NULL ? self->device : label);
     pn_message_set_topic (message, topic);
     g_free (topic);
 
@@ -196,10 +216,10 @@ pn_zigbee_relay_command_receive (
      * still mirror the on/off state without parsing the payload. */
     pn_message_set_double  (message, "value",   on ? 1.0 : 0.0);
     pn_message_set_boolean (message, "success", TRUE);
-    pn_message_set_string  (message, "device",  self->friendly_name);
+    pn_message_set_string  (message, "device",  label);
 
     output = g_strdup_printf ("%s: command state %s",
-                              self->friendly_name, on ? "ON" : "OFF");
+                              label, on ? "ON" : "OFF");
     pn_message_set_string (message, "output", output);
     g_free (output);
 
@@ -219,15 +239,17 @@ zigbee_relay_command_set_name (
      * state, but round-trip whatever the caller passed so the dialog
      * sees a stable value on notify::friendly-name. */
     gchar    *replacement = (name != NULL) ? g_strdup (name) : NULL;
-    gboolean  configured;
+    gboolean  cleared     = zb_device_name_changes (self->friendly_name, name,
+                                                    &self->device);
 
     g_free (self->friendly_name);
     self->friendly_name = replacement;
 
-    configured = (self->friendly_name != NULL && *self->friendly_name != '\0');
-    apply_visual_state (self, configured);
+    apply_visual_state (self, device_label (self) != NULL);
 
     g_object_notify_by_pspec (G_OBJECT (self), props[PROP_FRIENDLY_NAME]);
+    if (cleared)
+        g_object_notify_by_pspec (G_OBJECT (self), props[PROP_DEVICE]);
 }
 
 static void
@@ -243,6 +265,9 @@ pn_zigbee_relay_command_get_property (
     {
     case PROP_FRIENDLY_NAME:
         g_value_set_string (value, self->friendly_name);
+        break;
+    case PROP_DEVICE:
+        g_value_set_string (value, self->device);
         break;
     default:
         G_OBJECT_WARN_INVALID_PROPERTY_ID (object, prop_id, pspec);
@@ -263,6 +288,12 @@ pn_zigbee_relay_command_set_property (
     case PROP_FRIENDLY_NAME:
         zigbee_relay_command_set_name (self, g_value_get_string (value));
         break;
+    case PROP_DEVICE:
+        g_free (self->device);
+        self->device = zb_device_normalize (g_value_get_string (value));
+        apply_visual_state (self, device_label (self) != NULL);
+        g_object_notify_by_pspec (object, props[PROP_DEVICE]);
+        break;
     default:
         G_OBJECT_WARN_INVALID_PROPERTY_ID (object, prop_id, pspec);
     }
@@ -278,6 +309,7 @@ pn_zigbee_relay_command_finalize (GObject *object)
     PnZigbeeRelayCommand *self = PN_ZIGBEE_RELAY_COMMAND (object);
 
     g_clear_pointer (&self->friendly_name, g_free);
+    g_clear_pointer (&self->device, g_free);
 
     G_OBJECT_CLASS (pn_zigbee_relay_command_parent_class)->finalize (object);
 }
@@ -308,9 +340,16 @@ pn_zigbee_relay_command_class_init (PnZigbeeRelayCommandClass *klass)
             "outgoing envelope topic as zigbee2mqtt/<friendly-name>/set "
             "with a JSON {\"state\":\"ON\"|\"OFF\"} payload so a "
             "downstream MQTT Sink publishes straight to the right Zigbee "
-            "endpoint.  Empty marks the node as needing configuration and "
-            "rejects every message -- mandatory by design, since silently "
+            "endpoint.  Empty, with no Device either, marks the node as "
+            "needing configuration and rejects every message -- mandatory by design, since silently "
             "defaulting would risk flipping the wrong physical device.",
+            NULL,
+            G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS);
+
+    props[PROP_DEVICE] = g_param_spec_string (
+            "device", "Device",
+            ZB_DEVICE_BLURB "  Commands go to "
+            "zigbee2mqtt/<address>/set.",
             NULL,
             G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS);
 

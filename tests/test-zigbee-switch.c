@@ -287,6 +287,100 @@ test_device_address (void)
     g_object_unref (node);
 }
 
+/* The switch's address, as a worksheet would save it. */
+static gboolean
+address_is (PnNode *node, const char *want)
+{
+    char    *address = NULL;
+    gboolean same;
+
+    g_object_get (node, "device", &address, NULL);
+    same = g_strcmp0 (address, want) == 0;
+    g_free (address);
+    return same;
+}
+
+static void
+feed (PnNode *node, const char *topic, const char *state, const char *address)
+{
+    PnMessage *msg = state_publish (topic, state);
+
+    if (address != NULL)
+        with_address (msg, address);
+    pn_node_receive_message (node, msg);
+    g_object_unref (msg);
+}
+
+static void
+on_notify (GObject *object, GParamSpec *pspec, gpointer count)
+{
+    (void) object;
+    (void) pspec;
+    ++*(guint *) count;
+}
+
+static void
+test_renamed_device (void)
+{
+    PnNode   *node = PN_NODE (pn_zigbee_switch_new ());
+    PnSwitch *sw   = PN_SWITCH (node);
+    TCapture  cap;
+    guint     notified = 0;
+
+    g_object_set (node, "friendly-name", "lamp", NULL);
+    g_signal_connect (node, "notify::device", G_CALLBACK (on_notify),
+                      &notified);
+    t_capture_attach (node, &cap);
+
+    /* A report without an address teaches nothing, nor does another's. */
+    feed (node, "zigbee2mqtt/lamp", "OFF", NULL);
+    feed (node, "zigbee2mqtt/fan",  "OFF", "0x01");
+    CHECK (address_is (node, NULL));
+
+    /* The device's own does, with no edit of the worksheet. */
+    feed (node, "zigbee2mqtt/lamp", "OFF", ADDRESS);
+    CHECK (address_is (node, ADDRESS));
+    CHECK_INT_EQ (notified, 0);
+
+    /* Renamed, it is still followed and commanded. */
+    feed (node, "zigbee2mqtt/bedroom", "ON", ADDRESS);
+    CHECK (pn_switch_get_on (sw));
+    pn_switch_toggle (sw);
+    CHECK_STR_EQ (pn_message_get_topic (cap.last),
+                  "zigbee2mqtt/" ADDRESS "/set");
+    CHECK_STR_EQ (json_object_get_string_member (
+            pn_message_get_data (cap.last), "device"), "lamp");
+
+    /* Another device that got the old name is not taken for it. */
+    feed (node, "zigbee2mqtt/lamp", "ON", "0x01");
+    CHECK_FALSE (pn_switch_get_on (sw));
+
+    /* Another name is another device. */
+    g_object_set (node, "friendly-name", "fan", NULL);
+    CHECK (address_is (node, NULL));
+    CHECK_INT_EQ (notified, 1);
+    feed (node, "zigbee2mqtt/bedroom", "ON", ADDRESS);
+    CHECK_FALSE (pn_switch_get_on (sw));
+    feed (node, "zigbee2mqtt/fan", "ON", "0x01");
+    CHECK (pn_switch_get_on (sw));
+
+    t_capture_clear (&cap);
+    g_object_unref (node);
+
+    /* A worksheet gives both, in either order. */
+    node = PN_NODE (pn_zigbee_switch_new ());
+    g_object_set (node, "device", ADDRESS, "friendly-name", "lamp", NULL);
+    CHECK (address_is (node, ADDRESS));
+    g_object_unref (node);
+
+    /* The address given as the name. */
+    node = PN_NODE (pn_zigbee_switch_new ());
+    g_object_set (node, "friendly-name", ADDRESS, NULL);
+    feed (node, "zigbee2mqtt/bedroom", "ON", ADDRESS);
+    CHECK (pn_switch_get_on (PN_SWITCH (node)));
+    g_object_unref (node);
+}
+
 /* A switch for "lamp" in @flow, with another node wired to its input when
  * @wired. */
 static PnNode *
@@ -442,6 +536,7 @@ main (int argc, char **argv)
     t_add ("outbound_toggle_builds_cmd",    test_outbound_toggle_builds_command);
     t_add ("visual_state",                  test_visual_state);
     t_add ("device_address", test_device_address);
+    t_add ("renamed_device",                test_renamed_device);
     t_add ("confirmed_command",             test_confirmed_command);
     t_add ("unconfirmed_command",           test_unconfirmed_command);
     t_add ("old_state_no_confirmation",     test_old_state_is_no_confirmation);

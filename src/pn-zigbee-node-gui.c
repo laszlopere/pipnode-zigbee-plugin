@@ -161,6 +161,21 @@ name_to_entry (GBinding     *binding,
     return TRUE;
 }
 
+/* The user chose or typed another name: bind the node to the address of the
+ * device that has it, so that renaming the device later does no harm.  With
+ * a name the registry does not know (yet) the node goes by the name alone,
+ * until it learns the address from a report. */
+static void
+on_name_edited (GObject *entry, GParamSpec *pspec, gpointer target)
+{
+    gchar *address = zb_name_registry_lookup_address (
+            gtk_entry_get_text (GTK_ENTRY (entry)));
+
+    (void) pspec;
+    g_object_set (target, "device", address, NULL);
+    g_free (address);
+}
+
 /* #PnNodeClass.build_property_editor override, installed on every Zigbee
  * node type that carries a `friendly-name`.  Turns that one row into an
  * editable entry+dropdown combo backed by the background registry; every
@@ -227,6 +242,11 @@ friendly_name_editor (PnNode     *self,
     g_object_bind_property_full (target, "friendly-name", entry, "text",
                                  G_BINDING_BIDIRECTIONAL | G_BINDING_SYNC_CREATE,
                                  name_to_entry, NULL, NULL, NULL);
+
+    /* Connected after the binding, so it runs after the name has reached the
+     * node: a new name clears the address there. */
+    g_signal_connect_object (entry, "notify::text",
+                             G_CALLBACK (on_name_edited), target, 0);
 
     /* Repopulate live if names arrive / change while the dialog is open;
      * connect_object ties the handler to the combo so it auto-disconnects

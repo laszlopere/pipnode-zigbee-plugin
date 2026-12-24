@@ -24,6 +24,8 @@
 
 #include "pn-zigbee-relay-status.h"
 
+#include "pn-zigbee-device.h"
+
 #include <pn-message.h>
 
 #include <json-glib/json-glib.h>
@@ -32,7 +34,6 @@
  * The prefix is configurable in Z2M but the default ("zigbee2mqtt") is
  * what almost every install uses; pinned here for parity with the rest
  * of the plugin (#PnZigbeeSource, #PnZigbeeSwitch). */
-#define PN_ZIGBEE_BASE_TOPIC "zigbee2mqtt"
 
 /* fa-toggle-on U+F205 -- same glyph the #PnZigbeeSwitch and the host's
  * PnSwitch base use, since this is the read-half of that same role.
@@ -54,6 +55,10 @@ struct _PnZigbeeRelayStatus
      * there is no sensible default device we could pick on the user's
      * behalf. */
     gchar *friendly_name;
+
+    /* IEEE address of the device; goes before friendly_name, see
+     * pn-zigbee-device.h. */
+    gchar *device;
 };
 
 G_DEFINE_TYPE (PnZigbeeRelayStatus, pn_zigbee_relay_status, PN_TYPE_NODE)
@@ -61,10 +66,21 @@ G_DEFINE_TYPE (PnZigbeeRelayStatus, pn_zigbee_relay_status, PN_TYPE_NODE)
 enum {
     PROP_0,
     PROP_FRIENDLY_NAME,
+    PROP_DEVICE,
     N_PROPS,
 };
 
 static GParamSpec *props[N_PROPS];
+
+/** The device's name for people: its friendly name, else its IEEE
+ *  address, or %NULL when the node is not configured. */
+static const gchar *
+device_label (PnZigbeeRelayStatus *self)
+{
+    if (self->friendly_name != NULL && *self->friendly_name != '\0')
+        return self->friendly_name;
+    return self->device;
+}
 
 /* ------------------------------------------------------------------ */
 /*  Visual state                                                       */
@@ -73,8 +89,8 @@ static GParamSpec *props[N_PROPS];
 /** Keeps the Zigbee identity (magenta + toggle glyph, matching the rest
  *  of the palette) set unconditionally on the *instance* -- which is
  *  what the worksheet body reads -- and toggles the host's has-error
- *  overlay (red body + ❗) while the friendly-name field is empty, the
- *  way PLUGINS §12 prescribes. */
+ *  overlay (red body + ❗) while no device is chosen, the way
+ *  PLUGINS §12 prescribes. */
 static void
 apply_visual_state (
         PnZigbeeRelayStatus *self,
@@ -93,29 +109,6 @@ apply_visual_state (
 /* ------------------------------------------------------------------ */
 /*  Payload introspection                                              */
 /* ------------------------------------------------------------------ */
-
-/** Topic filter: does @topic exactly match this device's state topic?
- *  Z2M publishes the full state object on the bare friendly-name path
- *  (per-feature sub-topics like /availability or /set exist but the
- *  state lives at the bare path).  Exact-match so a sibling endpoint
- *  named "lamp" does not steal publishes destined for "lamp_bedroom". */
-static gboolean
-topic_matches_zigbee_state (
-        const gchar *topic,
-        const gchar *friendly_name)
-{
-    gchar    *expected;
-    gboolean  match;
-
-    if (topic == NULL || *topic == '\0' ||
-        friendly_name == NULL || *friendly_name == '\0')
-        return FALSE;
-
-    expected = g_strdup_printf ("%s/%s", PN_ZIGBEE_BASE_TOPIC, friendly_name);
-    match    = (g_strcmp0 (topic, expected) == 0);
-    g_free (expected);
-    return match;
-}
 
 /** Pull a string `data.payload.state` value off @message.  Z2M publishes
  *  a JSON object payload (`{"state":"ON","linkquality":...}`), so
@@ -170,18 +163,17 @@ pn_zigbee_relay_status_receive (
         PnMessage *message)
 {
     PnZigbeeRelayStatus *self = PN_ZIGBEE_RELAY_STATUS (node);
+    const gchar         *label = device_label (self);
     const gchar         *state;
-    const gchar         *topic;
     gboolean             on;
     gchar               *output;
 
     /* Unconfigured nodes drop every message -- there is no sensible
      * default device name we could pick on the user's behalf. */
-    if (self->friendly_name == NULL || *self->friendly_name == '\0')
+    if (label == NULL)
         return;
 
-    topic = pn_message_get_topic (message);
-    if (!topic_matches_zigbee_state (topic, self->friendly_name))
+    if (!zb_device_matches (message, self->friendly_name, &self->device))
         return;
 
     state = get_payload_state_string (message);
@@ -205,7 +197,7 @@ pn_zigbee_relay_status_receive (
          * and stays quiet, since Z2M publishes every attribute update on
          * this same topic (PLUGINS §12, channel 3). */
         pn_node_log_info (node, "ignoring unrecognized state \"%s\" for %s",
-                          state, self->friendly_name);
+                          state, label);
         return;
     }
 
@@ -216,10 +208,10 @@ pn_zigbee_relay_status_receive (
      * nodes that want the detail. */
     pn_message_set_double  (message, "value",   on ? 1.0 : 0.0);
     pn_message_set_boolean (message, "success", TRUE);
-    pn_message_set_string  (message, "device",  self->friendly_name);
+    pn_message_set_string  (message, "device",  label);
 
     output = g_strdup_printf ("%s: state %s",
-                              self->friendly_name, on ? "ON" : "OFF");
+                              label, on ? "ON" : "OFF");
     pn_message_set_string (message, "output", output);
     g_free (output);
 
@@ -239,15 +231,17 @@ zigbee_relay_status_set_name (
      * state, but round-trip whatever the caller passed so the dialog
      * sees a stable value on notify::friendly-name. */
     gchar    *replacement = (name != NULL) ? g_strdup (name) : NULL;
-    gboolean  configured;
+    gboolean  cleared     = zb_device_name_changes (self->friendly_name, name,
+                                                    &self->device);
 
     g_free (self->friendly_name);
     self->friendly_name = replacement;
 
-    configured = (self->friendly_name != NULL && *self->friendly_name != '\0');
-    apply_visual_state (self, configured);
+    apply_visual_state (self, device_label (self) != NULL);
 
     g_object_notify_by_pspec (G_OBJECT (self), props[PROP_FRIENDLY_NAME]);
+    if (cleared)
+        g_object_notify_by_pspec (G_OBJECT (self), props[PROP_DEVICE]);
 }
 
 static void
@@ -263,6 +257,9 @@ pn_zigbee_relay_status_get_property (
     {
     case PROP_FRIENDLY_NAME:
         g_value_set_string (value, self->friendly_name);
+        break;
+    case PROP_DEVICE:
+        g_value_set_string (value, self->device);
         break;
     default:
         G_OBJECT_WARN_INVALID_PROPERTY_ID (object, prop_id, pspec);
@@ -283,6 +280,12 @@ pn_zigbee_relay_status_set_property (
     case PROP_FRIENDLY_NAME:
         zigbee_relay_status_set_name (self, g_value_get_string (value));
         break;
+    case PROP_DEVICE:
+        g_free (self->device);
+        self->device = zb_device_normalize (g_value_get_string (value));
+        apply_visual_state (self, device_label (self) != NULL);
+        g_object_notify_by_pspec (object, props[PROP_DEVICE]);
+        break;
     default:
         G_OBJECT_WARN_INVALID_PROPERTY_ID (object, prop_id, pspec);
     }
@@ -298,6 +301,7 @@ pn_zigbee_relay_status_finalize (GObject *object)
     PnZigbeeRelayStatus *self = PN_ZIGBEE_RELAY_STATUS (object);
 
     g_clear_pointer (&self->friendly_name, g_free);
+    g_clear_pointer (&self->device, g_free);
 
     G_OBJECT_CLASS (pn_zigbee_relay_status_parent_class)->finalize (object);
 }
@@ -330,9 +334,16 @@ pn_zigbee_relay_status_class_init (PnZigbeeRelayStatusClass *klass)
             "no /set or /availability suffix) are decoded; the top-level "
             "\"state\" member of the JSON payload is read as ON / OFF and "
             "re-emitted as the canonical data.value (1.0 / 0.0) shape.  "
-            "Empty marks the node as needing configuration and rejects "
+            "Empty, with no Device either, marks the node as needing "
+            "configuration and rejects "
             "every message -- there is no sensible default device we "
             "could pick on the user's behalf.",
+            NULL,
+            G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS);
+
+    props[PROP_DEVICE] = g_param_spec_string (
+            "device", "Device",
+            ZB_DEVICE_BLURB,
             NULL,
             G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS);
 

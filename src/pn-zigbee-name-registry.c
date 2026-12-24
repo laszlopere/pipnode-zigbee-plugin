@@ -72,11 +72,12 @@ static guint signals[N_SIGNALS];
 /* Per-device record kept in the `devices` table.  @type is the
  * human-readable description (combo's second line; "" until known); @category
  * is the one-word device class ("plug", "leak", "remote", ...) the combo maps
- * to a type glyph. */
+ * to a type glyph; @address is the IEEE address, or NULL. */
 typedef struct
 {
     gchar *type;
     gchar *category;
+    gchar *address;
 } ZbDeviceInfo;
 
 static void
@@ -88,6 +89,7 @@ device_info_free (gpointer data)
         return;
     g_free (info->type);
     g_free (info->category);
+    g_free (info->address);
     g_free (info);
 }
 
@@ -339,6 +341,7 @@ zb_name_registry_ingest_devices (JsonNode *payload)
         const gchar  *fname;
         const gchar  *type;
         const gchar  *cat;
+        const gchar  *address;
         ZbDeviceInfo *info;
 
         if (elem == NULL || !JSON_NODE_HOLDS_OBJECT (elem))
@@ -379,6 +382,16 @@ zb_name_registry_ingest_devices (JsonNode *payload)
                 info->category = g_strdup (cat);
                 changed = TRUE;
             }
+        }
+
+        /* The latest one counts: the name may have gone to another device.
+         * The names offered do not change with it. */
+        address = peek_string (dev, "ieee_address");
+        if (address != NULL && *address != '\0' &&
+            g_strcmp0 (info->address, address) != 0)
+        {
+            g_free (info->address);
+            info->address = g_strdup (address);
         }
     }
 
@@ -513,6 +526,18 @@ zb_name_registry_lookup_category (const gchar *name)
     info = g_hash_table_lookup (self->devices, name);
     return (info != NULL && info->category != NULL && *info->category != '\0')
            ? g_strdup (info->category) : NULL;
+}
+
+gchar *
+zb_name_registry_lookup_address (const gchar *name)
+{
+    ZbNameRegistry *self = registry_get ();
+    ZbDeviceInfo   *info;
+
+    if (name == NULL)
+        return NULL;
+    info = g_hash_table_lookup (self->devices, name);
+    return info != NULL ? g_strdup (info->address) : NULL;
 }
 
 GObject *

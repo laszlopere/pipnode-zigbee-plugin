@@ -226,6 +226,43 @@ test_visual_state (void)
     g_object_unref (node);
 }
 
+static void
+test_device_address (void)
+{
+    PnNode     *node = make_node (NULL);
+    TCapture    cap;
+    PnMessage  *msg  = pn_message_new (NULL, "in");
+    JsonObject *data;
+
+    g_object_set (node, "device", " 0xa4c13860befb28ec ", NULL);
+    CHECK_FALSE (pn_node_get_has_error (node));
+    t_capture_attach (node, &cap);
+    pn_message_set_double (msg, "value", 1.0);
+    pn_node_receive_message (node, msg);
+    CHECK_INT_EQ (cap.count, 1);
+    CHECK_STR_EQ (pn_message_get_topic (cap.last),
+                  "zigbee2mqtt/0xa4c13860befb28ec/set");
+
+    /* The command goes to the address, the words tell the name. */
+    g_object_set (node, "friendly-name", "lamp", NULL);
+    pn_message_set_double (msg, "value", 1.0);
+    pn_node_receive_message (node, msg);
+    data = pn_message_get_data (cap.last);
+    CHECK_STR_EQ (pn_message_get_topic (cap.last),
+                  "zigbee2mqtt/0xa4c13860befb28ec/set");
+    CHECK_STR_EQ (json_object_get_string_member (data, "device"), "lamp");
+
+    /* Another name is another device. */
+    g_object_set (node, "friendly-name", "fan", NULL);
+    pn_message_set_double (msg, "value", 1.0);
+    pn_node_receive_message (node, msg);
+    CHECK_STR_EQ (pn_message_get_topic (cap.last), "zigbee2mqtt/fan/set");
+
+    g_object_unref (msg);
+    t_capture_clear (&cap);
+    g_object_unref (node);
+}
+
 int
 main (int argc, char **argv)
 {
@@ -237,5 +274,6 @@ main (int argc, char **argv)
     t_add ("integer_value_accepted",   test_integer_value_accepted);
     t_add ("no_value_dropped",         test_no_value_dropped);
     t_add ("visual_state",             test_visual_state);
+    t_add ("device_address",           test_device_address);
     return t_run ();
 }

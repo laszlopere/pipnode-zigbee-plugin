@@ -320,16 +320,36 @@ test_device (void)
     CHECK_INT_EQ (sent.count[1], 1);
     CHECK_STR_EQ (text (&sent, 1, "device"), ADDRESS);
 
-    /* The friendly name goes before the address, and is a new start. */
+    /* Another device is a new start. */
     check_in (node, 26);
     CHECK_INT_EQ (sent.count[0], 1);
-    g_object_set (node, "friendly-name", "door", NULL);
+    g_object_set (node, "friendly-name", "door", "device", NULL, NULL);
     feed (node, "zigbee2mqtt/" ADDRESS, "{}");
     CHECK_INT_EQ (sent.count[1], 2);
     feed (node, "zigbee2mqtt/door", "{}");
     CHECK_INT_EQ (sent.count[0], 1);
     CHECK_INT_EQ (sent.count[1], 3);
     CHECK_STR_EQ (text (&sent, 1, "output"), "door is heard");
+
+    done (node, &sent);
+}
+
+/* A renamed device is still heard, and learning its address does not start
+ * the watch anew. */
+static void
+test_renamed (void)
+{
+    Sent    sent;
+    PnNode *node = alarm_for ("hall", &sent);
+
+    feed (node, "zigbee2mqtt/hall", "{\"device\":{\"friendlyName\":\"hall\","
+          "\"ieeeAddr\":\"" ADDRESS "\"}}");
+    check_in (node, 26);
+    CHECK_INT_EQ (sent.count[0], 1);
+    feed (node, "zigbee2mqtt/porch", "{\"device\":{\"friendlyName\":\"porch\","
+          "\"ieeeAddr\":\"" ADDRESS "\"}}");
+    CHECK_INT_EQ (sent.count[0], 2);
+    CHECK_STR_EQ (text (&sent, 0, "output"), "hall is heard again");
 
     done (node, &sent);
 }
@@ -424,6 +444,7 @@ main (int argc, char **argv)
     t_add ("timer",       test_timer);
     t_add ("dropped",     test_dropped);
     t_add ("device",      test_device);
+    t_add ("renamed",     test_renamed);
     t_add ("hours",       test_hours);
     t_add ("disabled",    test_disabled);
     t_add ("metadata",    test_metadata);
