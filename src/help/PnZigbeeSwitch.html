@@ -57,7 +57,22 @@ contract are Zigbee-flavoured.
           so a downstream <em>MQTT Sink</em> publishes the literal
           Z2M expects, and a parallel observer (LED, Debug, Graph)
           sees a value form it recognises.</td></tr>
+  <tr><td>Value (other nodes &rarr; MQTT)</td>
+      <td>Any other message with a number in <code>data.value</code>,
+          from an <em>Inject</em> or a <em>Keypad</em> for example,
+          commands the device as a click does.  By
+          <code>input-mode</code> it switches the device on or off by the
+          number, or switches it over.</td></tr>
 </table>
+<p>
+<strong>Zigbee messages never command the device.</strong> A message whose
+topic begins with <code>zigbee2mqtt/</code> is ignored when it is no report
+of this device, whatever its <code>data.value</code>, so that a report
+cannot come back as a command in a loop.  The <em>Zigbee Remote</em> and
+<em>Zigbee Button</em> keep the topic of the press, and <em>Staircase</em>
+keeps that of its trigger, so wired to the switch they do nothing either:
+use a <em>Zigbee Relay Command</em> for them.
+</p>
 <p>
 <strong>Unconfirmed commands.</strong> The device confirms a command by
 reporting the state it was asked for.  When that report does not arrive
@@ -67,7 +82,8 @@ the broker or Zigbee2MQTT may be down.  The slider then shows what was
 asked for, not what the device does.  The error goes away when the device
 next reports its state, or when a new command is sent.  A retained message,
 which the broker sends from its store, is no confirmation.  A switch with
-nothing wired to its input cannot hear the device, and shows no such error.
+no <em>Zigbee Source</em> or <em>MQTT Source</em> before it cannot hear the
+device, and shows no such error.
 </p>
 <p>
 <strong>Startup command is opt-in.</strong> The base <em>Switch</em>
@@ -114,6 +130,14 @@ load.
       <td>Inherited from <em>Switch</em>.  Current latch position
           (persisted in the worksheet so the slider parks back the
           way the user left it on reload).</td></tr>
+  <tr><td><code>input-mode</code></td>
+      <td>What a number in <code>data.value</code> does.
+          <code>value</code> (the default): over 0.5 switches the device
+          on, anything else off.  A number that asks for the state the
+          switch is in already does nothing, unless the device did not
+          confirm that state: then the command is sent again.
+          <code>toggle</code>: each message switches the device over,
+          whatever the number is.</td></tr>
   <tr><td><code>enforce-on-startup</code></td>
       <td>When enabled, the node emits a
           <code>zigbee2mqtt/&lt;friendly-name&gt;/set</code> command

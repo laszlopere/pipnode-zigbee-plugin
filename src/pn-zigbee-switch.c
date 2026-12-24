@@ -27,7 +27,10 @@
 #include "pn-zigbee-device.h"
 
 #include <pn-flow.h>
+#include <pn-jump-in.h>
+#include <pn-jump-out.h>
 #include <pn-message.h>
+#include <pn-mqtt.h>
 #include <pn-wire.h>
 #include <pn-wire-store.h>
 
@@ -70,6 +73,9 @@ struct _PnZigbeeSwitch
      * pn-zigbee-device.h. */
     gchar *device;
 
+    /* What a message that is no device report does. */
+    PnZigbeeSwitchInput input_mode;
+
     /* The command the device has yet to confirm: confirm_id is the timer
      * that ends the wait, 0 when nothing is awaited, and commanded_on the
      * state that was asked for.  unconfirmed is set when the wait was in
@@ -85,11 +91,32 @@ enum {
     PROP_0,
     PROP_FRIENDLY_NAME,
     PROP_DEVICE,
+    PROP_INPUT_MODE,
     PROP_ENFORCE_ON_STARTUP,
     N_PROPS,
 };
 
 static GParamSpec *props[N_PROPS];
+
+GType
+pn_zigbee_switch_input_get_type (void)
+{
+    static gsize id = 0;
+
+    if (g_once_init_enter (&id))
+    {
+        /* The nicks go into the worksheet file; peth-nodes uses the same. */
+        static const GEnumValue values[] = {
+            { PN_ZIGBEE_SWITCH_INPUT_VALUE,  "PN_ZIGBEE_SWITCH_INPUT_VALUE",  "value"  },
+            { PN_ZIGBEE_SWITCH_INPUT_TOGGLE, "PN_ZIGBEE_SWITCH_INPUT_TOGGLE", "toggle" },
+            { 0, NULL, NULL }
+        };
+        GType type = g_enum_register_static ("PnZigbeeSwitchInput", values);
+        g_once_init_leave (&id, type);
+    }
+
+    return id;
+}
 
 /** The device's name for people: its friendly name, else its IEEE
  *  address, or %NULL when the node is not configured. */
@@ -153,23 +180,46 @@ stop_waiting (PnZigbeeSwitch *self)
     }
 }
 
-/** Does a wire lead to the node?  Without one it only sends commands, and
- *  no report of the device can ever reach it. */
+/** Does an MQTT source lead to the node, over any number of wires?  Without
+ *  one no report of the device can ever reach it: it only sends commands, by
+ *  clicks or by the values of an Inject or the like.  The wires end at a
+ *  jump, which may bring anything, so that counts as a source. */
 static gboolean
-has_input_wire (PnZigbeeSwitch *self)
+hears_reports (PnZigbeeSwitch *self)
 {
     PnFlow      *flow = pn_node_get_flow (PN_NODE (self));
     PnWireStore *wires;
+    GPtrArray   *queue;
+    gboolean     found = FALSE;
 
     if (flow == NULL)
         return FALSE;
 
     wires = pn_flow_get_wires (flow);
-    for (guint i = 0; i < pn_wire_store_get_length (wires); i++)
-        if (pn_wire_get_target (pn_wire_store_get_wire (wires, i)) ==
-            PN_NODE (self))
-            return TRUE;
-    return FALSE;
+    queue = g_ptr_array_new ();
+    g_ptr_array_add (queue, self);
+
+    for (guint i = 0; i < queue->len && !found; i++)
+        for (guint w = 0; w < pn_wire_store_get_length (wires); w++)
+        {
+            PnWire *wire   = pn_wire_store_get_wire (wires, w);
+            PnNode *source = pn_wire_get_source (wire);
+
+            if ((gpointer) pn_wire_get_target (wire) != queue->pdata[i] ||
+                source == NULL || g_ptr_array_find (queue, source, NULL))
+                continue;
+
+            if (PN_IS_MQTT (source) || PN_IS_JUMP_IN (source) ||
+                PN_IS_JUMP_OUT (source))
+            {
+                found = TRUE;
+                break;
+            }
+            g_ptr_array_add (queue, source);
+        }
+
+    g_ptr_array_unref (queue);
+    return found;
 }
 
 void
@@ -182,7 +232,7 @@ pn_zigbee_switch_confirm_timeout (PnZigbeeSwitch *self)
     stop_waiting (self);
 
     /* A node disabled meanwhile is deaf to the report. */
-    if (pn_node_get_disabled (PN_NODE (self)) || !has_input_wire (self))
+    if (pn_node_get_disabled (PN_NODE (self)) || !hears_reports (self))
         return;
 
     pn_node_log_warning (PN_NODE (self),
@@ -333,6 +383,71 @@ pn_zigbee_switch_build_outbound_message (PnSwitch *base)
 }
 
 /* ------------------------------------------------------------------ */
+/*  Inbound -- values that drive the switch                            */
+/* ------------------------------------------------------------------ */
+
+/** Is @message from Zigbee2MQTT, or made of such a message by a node that
+ *  kept its topic?  Whatever value it carries, it must not command the
+ *  device: a report could come back as a command, and so on forever. */
+static gboolean
+from_zigbee (PnMessage *message)
+{
+    const gchar *topic = pn_message_get_topic (message);
+
+    return topic != NULL && g_str_has_prefix (topic, ZB_DEVICE_TOPIC_PREFIX);
+}
+
+/** Read the number in `data.value` of @message. */
+static gboolean
+get_value (PnMessage *message, gdouble *value)
+{
+    JsonNode *node = pn_message_get_member (message, "value");
+    GType     type;
+
+    if (node == NULL || !JSON_NODE_HOLDS_VALUE (node))
+        return FALSE;
+    type = json_node_get_value_type (node);
+    if (type != G_TYPE_DOUBLE && type != G_TYPE_INT64)
+        return FALSE;
+
+    /* This converts an integer too. */
+    *value = json_node_get_double (node);
+    return TRUE;
+}
+
+/** Switch the device as the `data.value` of @message asks for.  Without
+ *  one, as in a raw message of another MQTT topic, nothing happens in
+ *  either mode. */
+static void
+drive_by_value (PnZigbeeSwitch *self, PnMessage *message)
+{
+    PnSwitch  *base = PN_SWITCH (self);
+    gdouble    value;
+    gboolean   on;
+    PnMessage *command;
+
+    if (from_zigbee (message) || !get_value (message, &value))
+        return;
+
+    if (self->input_mode == PN_ZIGBEE_SWITCH_INPUT_TOGGLE)
+        on = !pn_switch_get_on (base);
+    else
+    {
+        on = value > 0.5;
+
+        /* The state it is in already needs no command, unless the device
+         * never confirmed that it got there: then this tries again. */
+        if (on == pn_switch_get_on (base) && !self->unconfirmed)
+            return;
+    }
+
+    g_object_set (self, "on", on, NULL);
+    command = PN_SWITCH_GET_CLASS (self)->build_outbound_message (base);
+    pn_node_emit_message (PN_NODE (self), command);
+    g_object_unref (command);
+}
+
+/* ------------------------------------------------------------------ */
 /*  Inbound -- Z2M state decode, latch sync silently                   */
 /* ------------------------------------------------------------------ */
 
@@ -368,7 +483,8 @@ get_payload_state_string (PnMessage *message)
 }
 
 /** Complete override of the base receive vfunc (does *not* chain to
- *  parent).  An inbound Z2M state publish authoritatively describes
+ *  parent).  A message that is no report of the device may command it, see
+ *  drive_by_value().  An inbound Z2M state publish authoritatively describes
  *  the device's current state; we mirror it on the latch by writing
  *  the "on" property (which dispatches the apply_visual_state vfunc
  *  and notifies, the same path a programmatic set goes through) and
@@ -399,7 +515,10 @@ pn_zigbee_switch_receive (
         return;
 
     if (!zb_device_matches (message, self->friendly_name, &self->device))
+    {
+        drive_by_value (self, message);
         return;
+    }
 
     state = get_payload_state_string (message);
     if (state == NULL)
@@ -481,6 +600,9 @@ pn_zigbee_switch_get_property (
     case PROP_DEVICE:
         g_value_set_string (value, self->device);
         break;
+    case PROP_INPUT_MODE:
+        g_value_set_enum (value, self->input_mode);
+        break;
     case PROP_ENFORCE_ON_STARTUP:
         /* Backed directly by the base #PnSwitch announce flag -- the
          * property *is* the switch's startup-announce control, just
@@ -512,6 +634,10 @@ pn_zigbee_switch_set_property (
         self->device = zb_device_normalize (g_value_get_string (value));
         target_changed (self);
         g_object_notify_by_pspec (object, props[PROP_DEVICE]);
+        break;
+    case PROP_INPUT_MODE:
+        self->input_mode = g_value_get_enum (value);
+        g_object_notify_by_pspec (object, props[PROP_INPUT_MODE]);
         break;
     case PROP_ENFORCE_ON_STARTUP:
     {
@@ -606,6 +732,16 @@ pn_zigbee_switch_class_init (PnZigbeeSwitchClass *klass)
             NULL,
             G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS);
 
+    props[PROP_INPUT_MODE] = g_param_spec_enum (
+            "input-mode", "Input mode",
+            "What a message with a number in data.value does, such as one of "
+            "an Inject: \"value\" switches the device on when the number is "
+            "over 0.5 and off otherwise, \"toggle\" switches it over whatever "
+            "the number is.  Messages with a zigbee2mqtt/ topic never command "
+            "the device.",
+            PN_TYPE_ZIGBEE_SWITCH_INPUT, PN_ZIGBEE_SWITCH_INPUT_VALUE,
+            G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS);
+
     props[PROP_ENFORCE_ON_STARTUP] = g_param_spec_boolean (
             "enforce-on-startup", "Enforce on startup",
             "When TRUE, the node commands the device to its saved latch "
@@ -628,6 +764,7 @@ static void
 pn_zigbee_switch_init (PnZigbeeSwitch *self)
 {
     self->friendly_name = NULL;
+    self->input_mode    = PN_ZIGBEE_SWITCH_INPUT_VALUE;
 
     /* Default the base #PnSwitch startup announce OFF: our
      * build_outbound_message() emits a Z2M *set* command

@@ -18,6 +18,7 @@
 #include "pn-zigbee-switch.h"
 
 #include <pn-flow.h>
+#include <pn-mqtt.h>
 #include <pn-switch.h>
 #include <pn-wire.h>
 #include <pn-wire-store.h>
@@ -381,24 +382,28 @@ test_renamed_device (void)
     g_object_unref (node);
 }
 
-/* A switch for "lamp" in @flow, with another node wired to its input when
- * @wired. */
+static void
+connect_nodes (PnFlow *flow, PnNode *source, PnNode *target)
+{
+    PnWire *wire = pn_wire_new (source, target);
+
+    pn_wire_store_add (pn_flow_get_wires (flow), wire);
+    g_object_unref (wire);
+}
+
+/* A switch for "lamp" in @flow, with an MQTT source wired to its input when
+ * @wired.  The source connects from the main loop, which never runs here. */
 static PnNode *
 switch_in_flow (PnFlow *flow, gboolean wired)
 {
     PnNode *node   = PN_NODE (pn_zigbee_switch_new ());
-    PnNode *source = PN_NODE (pn_switch_new ());
+    PnNode *source = g_object_new (PN_TYPE_MQTT, NULL);
 
     g_object_set (node, "friendly-name", "lamp", NULL);
     pn_node_store_add (pn_flow_get_nodes (flow), source);
     pn_node_store_add (pn_flow_get_nodes (flow), node);
     if (wired)
-    {
-        PnWire *wire = pn_wire_new (source, node);
-
-        pn_wire_store_add (pn_flow_get_wires (flow), wire);
-        g_object_unref (wire);
-    }
+        connect_nodes (flow, source, node);
     g_object_unref (source);
     return node;
 }
@@ -512,6 +517,30 @@ test_confirmation_not_awaited (void)
     CHECK_FALSE (pn_node_get_has_error (node));
     g_object_unref (node);
 
+    /* Nor can it with only an Inject or the like there, ... */
+    {
+        PnNode *control = PN_NODE (pn_switch_new ());
+        PnNode *source  = g_object_new (PN_TYPE_MQTT, NULL);
+
+        node = switch_in_flow (flow, FALSE);
+        pn_node_store_add (pn_flow_get_nodes (flow), control);
+        pn_node_store_add (pn_flow_get_nodes (flow), source);
+        connect_nodes (flow, control, node);
+        connect_nodes (flow, node, control);
+        pn_switch_toggle (PN_SWITCH (node));
+        time_out (node);
+        CHECK_FALSE (pn_node_get_has_error (node));
+
+        /* ... but it can with a source further up. */
+        connect_nodes (flow, source, control);
+        pn_switch_toggle (PN_SWITCH (node));
+        time_out (node);
+        CHECK (pn_node_get_has_error (node));
+        g_object_unref (control);
+        g_object_unref (source);
+        g_object_unref (node);
+    }
+
     /* A disabled switch sends no command. */
     node = switch_in_flow (flow, TRUE);
     pn_node_set_disabled (node, TRUE);
@@ -521,6 +550,162 @@ test_confirmation_not_awaited (void)
     CHECK_FALSE (pn_node_get_has_error (node));
     g_object_unref (node);
 
+    g_object_unref (flow);
+}
+
+static void
+send_value (PnNode *node, const char *topic, double value)
+{
+    PnMessage *msg = pn_message_new (NULL, topic);
+
+    pn_message_set_double (msg, "value", value);
+    pn_node_receive_message (node, msg);
+    g_object_unref (msg);
+}
+
+static void
+test_driven_by_value (void)
+{
+    PnNode    *node = PN_NODE (pn_zigbee_switch_new ());
+    PnSwitch  *sw   = PN_SWITCH (node);
+    TCapture   cap;
+    PnMessage *msg;
+
+    t_capture_attach (node, &cap);
+
+    /* With no device there is nothing to command. */
+    send_value (node, NULL, 1.0);
+    CHECK_INT_EQ (cap.count, 0);
+    CHECK_FALSE (pn_switch_get_on (sw));
+
+    g_object_set (node, "friendly-name", "lamp", NULL);
+    send_value (node, NULL, 1.0);
+    CHECK_INT_EQ (cap.count, 1);
+    CHECK (pn_switch_get_on (sw));
+    CHECK_STR_EQ (pn_message_get_topic (cap.last), "zigbee2mqtt/lamp/set");
+    CHECK_STR_EQ (payload_state (cap.last), "ON");
+
+    /* It is on already. */
+    send_value (node, "kitchen", 0.6);
+    CHECK_INT_EQ (cap.count, 1);
+
+    send_value (node, "kitchen", 0.5);
+    CHECK_INT_EQ (cap.count, 2);
+    CHECK_FALSE (pn_switch_get_on (sw));
+    CHECK_STR_EQ (payload_state (cap.last), "OFF");
+
+    /* A whole number will do, but no other kind of value. */
+    msg = pn_message_new (NULL, NULL);
+    pn_message_set_member (msg, "value",
+                           json_node_init_int (json_node_alloc (), 1));
+    pn_node_receive_message (node, msg);
+    g_object_unref (msg);
+    CHECK_INT_EQ (cap.count, 3);
+    CHECK (pn_switch_get_on (sw));
+
+    msg = pn_message_new (NULL, NULL);
+    pn_node_receive_message (node, msg);
+    pn_message_set_string (msg, "value", "off");
+    pn_node_receive_message (node, msg);
+    g_object_unref (msg);
+    CHECK_INT_EQ (cap.count, 3);
+
+    t_capture_clear (&cap);
+    g_object_unref (node);
+}
+
+static void
+test_toggled_by_value (void)
+{
+    PnNode     *node  = PN_NODE (pn_zigbee_switch_new ());
+    PnSwitch   *sw    = PN_SWITCH (node);
+    GEnumClass *modes = g_type_class_ref (PN_TYPE_ZIGBEE_SWITCH_INPUT);
+    TCapture    cap;
+    PnMessage  *msg;
+    int         mode;
+
+    /* The names a worksheet of peth-nodes has. */
+    g_object_get (node, "input-mode", &mode, NULL);
+    CHECK_INT_EQ (mode, g_enum_get_value_by_nick (modes, "value")->value);
+    g_object_set (node, "friendly-name", "lamp", "input-mode",
+                  g_enum_get_value_by_nick (modes, "toggle")->value, NULL);
+    g_type_class_unref (modes);
+    t_capture_attach (node, &cap);
+
+    send_value (node, NULL, 0.0);
+    CHECK_INT_EQ (cap.count, 1);
+    CHECK (pn_switch_get_on (sw));
+    CHECK_STR_EQ (payload_state (cap.last), "ON");
+    send_value (node, NULL, 1.0);
+    CHECK_INT_EQ (cap.count, 2);
+    CHECK_FALSE (pn_switch_get_on (sw));
+    CHECK_STR_EQ (payload_state (cap.last), "OFF");
+
+    /* The raw message of another MQTT topic carries no value. */
+    msg = state_publish ("stat/plug/RESULT", "ON");
+    pn_node_receive_message (node, msg);
+    g_object_unref (msg);
+    CHECK_INT_EQ (cap.count, 2);
+
+    /* The device's report still tells its state, and is no toggle. */
+    feed (node, "zigbee2mqtt/lamp", "ON", NULL);
+    feed (node, "zigbee2mqtt/lamp", "ON", NULL);
+    CHECK (pn_switch_get_on (sw));
+    CHECK_INT_EQ (cap.count, 2);
+
+    t_capture_clear (&cap);
+    g_object_unref (node);
+}
+
+static void
+test_zigbee_topic_never_commands (void)
+{
+    static const char *const TOPICS[] = {
+        "zigbee2mqtt/lamp", "zigbee2mqtt/lamp/set", "zigbee2mqtt/remote",
+    };
+
+    for (int mode = PN_ZIGBEE_SWITCH_INPUT_VALUE;
+         mode <= PN_ZIGBEE_SWITCH_INPUT_TOGGLE; mode++)
+    {
+        PnNode  *node = PN_NODE (pn_zigbee_switch_new ());
+        TCapture cap;
+
+        g_object_set (node, "friendly-name", "lamp", "input-mode", mode, NULL);
+        t_capture_attach (node, &cap);
+        for (guint i = 0; i < G_N_ELEMENTS (TOPICS); i++)
+            send_value (node, TOPICS[i], 1.0);
+        CHECK_INT_EQ (cap.count, 0);
+        CHECK_FALSE (pn_switch_get_on (PN_SWITCH (node)));
+        t_capture_clear (&cap);
+        g_object_unref (node);
+    }
+}
+
+static void
+test_unconfirmed_value_sent_again (void)
+{
+    PnFlow  *flow = pn_flow_new ();
+    PnNode  *node = switch_in_flow (flow, TRUE);
+    TCapture cap;
+
+    t_capture_attach (node, &cap);
+    send_value (node, NULL, 1.0);
+    send_value (node, NULL, 1.0);
+    CHECK_INT_EQ (cap.count, 1);
+
+    time_out (node);
+    CHECK (pn_node_get_has_error (node));
+    send_value (node, NULL, 1.0);
+    CHECK_INT_EQ (cap.count, 2);
+    CHECK_STR_EQ (payload_state (cap.last), "ON");
+    CHECK_FALSE (pn_node_get_has_error (node));
+
+    report (node, "ON", FALSE);
+    send_value (node, NULL, 1.0);
+    CHECK_INT_EQ (cap.count, 2);
+
+    t_capture_clear (&cap);
+    g_object_unref (node);
     g_object_unref (flow);
 }
 
@@ -541,5 +726,9 @@ main (int argc, char **argv)
     t_add ("unconfirmed_command",           test_unconfirmed_command);
     t_add ("old_state_no_confirmation",     test_old_state_is_no_confirmation);
     t_add ("confirmation_not_awaited",      test_confirmation_not_awaited);
+    t_add ("driven_by_value",               test_driven_by_value);
+    t_add ("toggled_by_value",              test_toggled_by_value);
+    t_add ("zigbee_topic_never_commands",   test_zigbee_topic_never_commands);
+    t_add ("unconfirmed_value_sent_again",  test_unconfirmed_value_sent_again);
     return t_run ();
 }

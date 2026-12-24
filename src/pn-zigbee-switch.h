@@ -59,16 +59,35 @@ G_BEGIN_DECLS
 /*      reads the same shape regardless of which encoding path drove   */
 /*      the click.                                                     */
 /*                                                                     */
+/*    * Any other message with a number in `data.value`, from an       */
+/*      Inject for example, commands the device the same way: on when  */
+/*      over 0.5, or switched over whatever the number is, by the      */
+/*      "input-mode" property.  Not one with a zigbee2mqtt/ topic, so  */
+/*      that a report can never come back as a command.                */
+/*                                                                     */
 /*  A command the device does not confirm, by reporting the state it   */
 /*  was asked for, puts the node in the error state after about 3      */
 /*  seconds.  The device's next report or a new command clears it.     */
 /*                                                                     */
 /*  Consequence: a node wired downstream of the output only sees       */
-/*  *user-driven* state changes, not external ones (a bulb toggled     */
+/*  *commanded* state changes, not external ones (a bulb toggled       */
 /*  from another flow or the Z2M frontend).  To shadow external        */
 /*  changes too, wire the observer off a separate branch from the      */
 /*  same #PnMqtt source.                                               */
 /* ------------------------------------------------------------------ */
+
+/**
+ * PnZigbeeSwitchInput:
+ * @PN_ZIGBEE_SWITCH_INPUT_VALUE:  switch on or off by the number in data.value
+ * @PN_ZIGBEE_SWITCH_INPUT_TOGGLE: switch over, whatever the number is
+ */
+typedef enum {
+    PN_ZIGBEE_SWITCH_INPUT_VALUE = 0,
+    PN_ZIGBEE_SWITCH_INPUT_TOGGLE,
+} PnZigbeeSwitchInput;
+
+#define PN_TYPE_ZIGBEE_SWITCH_INPUT (pn_zigbee_switch_input_get_type ())
+GType pn_zigbee_switch_input_get_type (void) G_GNUC_CONST;
 
 #define PN_TYPE_ZIGBEE_SWITCH (pn_zigbee_switch_get_type ())
 
