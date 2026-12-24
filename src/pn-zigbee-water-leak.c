@@ -59,6 +59,10 @@ struct _PnZigbeeWaterLeak
     /* Which water_leak edges to forward (begin / end / both). */
     PnZigbeeWaterLeakMode mode;
 
+    /* Whether a leak in the first report of a device counts as one that
+     * begins. */
+    gboolean report_active_leak;
+
     /* Last water_leak value seen per device, keyed by the resolved
      * device name (friendlyName or topic tail).  Edge detection needs
      * the prior state, and with an empty friendly-name filter the node
@@ -75,6 +79,7 @@ enum {
     PROP_FRIENDLY_NAME,
     PROP_DEVICE,
     PROP_MODE,
+    PROP_REPORT_ACTIVE_LEAK,
     N_PROPS,
 };
 
@@ -264,11 +269,13 @@ mode_passes (
  *  layer hands each fan-out branch its own #PnMessage clone, so this
  *  node owns the copy it receives.
  *
- *  The first publish seen from a device only seeds its state (no emit):
- *  with no prior value there is no transition to report, and seeding
- *  silently avoids firing a spurious "begin" just because the node was
- *  dropped (or the worksheet reloaded) while a leak happened to be
- *  active.  The next genuine change then fires. */
+ *  The first publish seen from a device normally only seeds its state (no
+ *  emit): with no prior value there is no transition to report, and
+ *  seeding silently avoids firing a spurious "begin" just because the node
+ *  was dropped (or the worksheet reloaded) while a leak happened to be
+ *  active.  The next genuine change then fires.  With report-active-leak
+ *  the device counts as dry before that publish, so a leak that began
+ *  while nobody listened is told. */
 static void
 pn_zigbee_water_leak_receive (
         PnNode    *node,
@@ -302,7 +309,8 @@ pn_zigbee_water_leak_receive (
     name = resolve_sensor_name (message, payload);
 
     /* Edge detection against the per-device last value.  A first
-     * observation seeds the state and forwards nothing. */
+     * observation only seeds the state, unless it tells a leak and the
+     * node is to report that. */
     had_prev = g_hash_table_lookup_extended (self->last_state, name,
                                              NULL, &stored);
     prev     = had_prev && (GPOINTER_TO_INT (stored) != 0);
@@ -310,7 +318,7 @@ pn_zigbee_water_leak_receive (
     g_hash_table_insert (self->last_state, g_strdup (name),
                          GINT_TO_POINTER (leaking ? 1 : 0));
 
-    if (!had_prev)
+    if (!had_prev && !self->report_active_leak)
         return;                         /* seed only */
     if (prev == leaking)
         return;                         /* no transition */
@@ -387,6 +395,9 @@ pn_zigbee_water_leak_get_property (
     case PROP_MODE:
         g_value_set_enum (value, self->mode);
         break;
+    case PROP_REPORT_ACTIVE_LEAK:
+        g_value_set_boolean (value, self->report_active_leak);
+        break;
     default:
         G_OBJECT_WARN_INVALID_PROPERTY_ID (object, prop_id, pspec);
     }
@@ -420,6 +431,10 @@ pn_zigbee_water_leak_set_property (
                 g_object_notify_by_pspec (G_OBJECT (self), props[PROP_MODE]);
             }
         }
+        break;
+    case PROP_REPORT_ACTIVE_LEAK:
+        self->report_active_leak = g_value_get_boolean (value);
+        g_object_notify_by_pspec (object, props[PROP_REPORT_ACTIVE_LEAK]);
         break;
     default:
         G_OBJECT_WARN_INVALID_PROPERTY_ID (object, prop_id, pspec);
@@ -491,6 +506,17 @@ pn_zigbee_water_leak_class_init (PnZigbeeWaterLeakClass *klass)
             "repeated same-state updates Z2M republishes on every "
             "battery / linkquality report.",
             PN_TYPE_ZIGBEE_WATER_LEAK_MODE, PN_ZIGBEE_WATER_LEAK_BOTH,
+            G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS);
+
+    props[PROP_REPORT_ACTIVE_LEAK] = g_param_spec_boolean (
+            "report-active-leak", "Report active leak",
+            "Report a leak that is already there in the first report of a "
+            "sensor after the worksheet is opened, as one that begins.  "
+            "Otherwise a leak that began while pipnode was closed is never "
+            "reported.  A leak still active is then reported again each "
+            "time the worksheet is opened.  Has no effect in the "
+            "\"Leak ends\" mode.",
+            FALSE,
             G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS);
 
     g_object_class_install_properties (object_class, N_PROPS, props);

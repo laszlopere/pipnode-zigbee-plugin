@@ -311,6 +311,48 @@ test_device_address (void)
     g_object_unref (node);
 }
 
+static void
+test_report_active_leak (void)
+{
+    PnNode  *node = PN_NODE (pn_zigbee_water_leak_new ());
+    TCapture cap;
+    gboolean report;
+
+    g_object_get (node, "report-active-leak", &report, NULL);
+    CHECK_FALSE (report);
+    g_object_set (node, "report-active-leak", TRUE, NULL);
+    t_capture_attach (node, &cap);
+
+    /* A leak in the first publish is told, once. */
+    feed (node, leak ("zigbee2mqtt/a", 1, NULL));
+    CHECK_INT_EQ (cap.count, 1);
+    CHECK_NEAR (json_object_get_double_member (pn_message_get_data (cap.last),
+                                               "value"), 1.0);
+    CHECK_STR_EQ (json_object_get_string_member (pn_message_get_data (cap.last),
+                                                 "output"),
+                  "Water leak detected on a");
+    feed (node, leak ("zigbee2mqtt/a", 1, NULL));
+    CHECK_INT_EQ (cap.count, 1);
+    feed (node, leak ("zigbee2mqtt/a", 0, NULL));
+    CHECK_INT_EQ (cap.count, 2);
+
+    /* A dry sensor is no news; what follows is told as ever. */
+    feed (node, leak ("zigbee2mqtt/b", 0, NULL));
+    CHECK_INT_EQ (cap.count, 2);
+    feed (node, leak ("zigbee2mqtt/b", 1, NULL));
+    CHECK_INT_EQ (cap.count, 3);
+
+    /* The mode still selects: only the end of this leak is wanted. */
+    g_object_set (node, "mode", PN_ZIGBEE_WATER_LEAK_END, NULL);
+    feed (node, leak ("zigbee2mqtt/c", 1, NULL));
+    CHECK_INT_EQ (cap.count, 3);
+    feed (node, leak ("zigbee2mqtt/c", 0, NULL));
+    CHECK_INT_EQ (cap.count, 4);
+
+    t_capture_clear (&cap);
+    g_object_unref (node);
+}
+
 int
 main (int argc, char **argv)
 {
@@ -326,5 +368,6 @@ main (int argc, char **argv)
     t_add ("device_block_name",         test_device_block_name);
     t_add ("metadata",                  test_metadata);
     t_add ("device_address", test_device_address);
+    t_add ("report_active_leak",        test_report_active_leak);
     return t_run ();
 }

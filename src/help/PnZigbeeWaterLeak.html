@@ -86,6 +86,14 @@ no transition to report, and seeding quietly avoids firing a spurious
 reloaded) while a leak happened to be active.  The next genuine change
 then fires normally.
 </p>
+<p>
+The price is that a leak which began while pipnode was closed is never
+reported.  Where that matters, turn on <code>report-active-leak</code>: a
+first publish that tells a leak is then forwarded as a leak begin.  A first
+publish that tells no leak stays silent.  When the first publish arrives is
+up to Zigbee2MQTT: at once if the sensor's <code>retain</code> option is on
+there, otherwise when the sensor next reports, which can take hours.
+</p>
 
 <h5>How the sensor is named</h5>
 <p>
@@ -139,6 +147,12 @@ order:
             <li><strong>Both</strong> (the default) &mdash; either
                 edge.</li>
           </ul></td></tr>
+  <tr><td><code>report-active-leak</code></td>
+      <td>When enabled, a leak in the first publish of a sensor after the
+          worksheet is opened is reported as one that begins.  A leak that
+          is still active is then reported again each time the worksheet is
+          opened.  Has no effect in the <strong>Leak ends</strong> mode.
+          <strong>Off by default.</strong></td></tr>
 </table>
 
 <h5>Wiring example</h5>

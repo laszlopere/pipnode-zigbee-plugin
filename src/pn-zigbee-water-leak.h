@@ -47,6 +47,8 @@ G_BEGIN_DECLS
 /*      that value changes -- a leak begins (false -> true) or clears   */
 /*      (true -> false).  The `mode` property selects which edges pass  */
 /*      (begin / end / both).  Repeated same-state updates are dropped. */
+/*      The first value of a device is no change, but with the          */
+/*      `report-active-leak` property a leak in it counts as a begin.   */
 /*                                                                     */
 /*    * Reshapes the survivors into the canonical pipnode message       */
 /*      contract: `data.success = true`, `data.value = 1.0` on a leak   */
